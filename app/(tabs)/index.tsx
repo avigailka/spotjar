@@ -111,10 +111,14 @@ function AuthScreen({ onAuth }: { onAuth: (session: Session) => void }) {
   return (
     <SafeAreaView style={[styles.container, { justifyContent: "center" }]}>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, justifyContent: "center", padding: 24 }}>
-        <View style={{ alignItems: "center", marginBottom: 40 }}>
+        <View style={{ alignItems: "center", marginBottom: 32 }}>
           <Image source={require("../../assets/images/icon.png")} style={{ width: 80, height: 80, marginBottom: 12, borderRadius: 20 }} />
           <Text style={{ color: "white", fontSize: 28, fontWeight: "700", marginBottom: 4 }}>SpotJar</Text>
-          <Text style={{ color: "#94a3b8", fontSize: 15 }}>Your jar of favourite spots, shared with friends</Text>
+          <Text style={{ color: "#94a3b8", fontSize: 15, textAlign: "center" }}>Your jar of favourite spots, shared with friends</Text>
+          <View style={{ marginTop: 18, paddingHorizontal: 8 }}>
+            <Text style={{ color: "#cbd5e1", fontSize: 14, lineHeight: 21, textAlign: "center", marginBottom: 6 }}>Remember that amazing Italian place a friend mentioned… or was it Chinese? 🤔</Text>
+            <Text style={{ color: "#cbd5e1", fontSize: 14, lineHeight: 21, textAlign: "center" }}>SpotJar keeps track of your group's favourite spots, who recommended them and what to order. Never forget a gem again! 💎</Text>
+          </View>
         </View>
 
         <View style={{ backgroundColor: "white", borderRadius: 20, padding: 24, shadowColor: "#000", shadowOpacity: 0.2, shadowRadius: 20 }}>
@@ -401,10 +405,16 @@ function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onMapCreated, 
 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 12 }}>
         {maps.length === 0 && (
-          <View style={{ alignItems: "center", paddingTop: 80 }}>
-            <Text style={{ fontSize: 48, marginBottom: 12 }}>🗺️</Text>
-            <Text style={{ color: "white", fontSize: 20, fontWeight: "700", marginBottom: 8 }}>No maps yet</Text>
-            <Text style={{ color: "#94a3b8", textAlign: "center", lineHeight: 20 }}>Create your first map or join one{"\n"}with a code from a friend</Text>
+          <View style={{ alignItems: "center", paddingTop: 64, paddingHorizontal: 12 }}>
+            <Image source={require("../../assets/images/icon.png")} style={{ width: 72, height: 72, marginBottom: 14, borderRadius: 18 }} />
+            <Text style={{ color: "white", fontSize: 20, fontWeight: "700", marginBottom: 8 }}>Your jar is empty… for now! 🫙</Text>
+            <Text style={{ color: "#94a3b8", textAlign: "center", lineHeight: 20, marginBottom: 24 }}>Start a map for your favourite restaurants, cafés, salons or parks. Or hop into a friend's map with the code they sent you.</Text>
+            <TouchableOpacity onPress={() => setCreateOpen(true)} style={{ backgroundColor: "#2563eb", borderRadius: 12, paddingVertical: 14, alignSelf: "stretch", alignItems: "center", marginBottom: 10 }}>
+              <Text style={{ color: "white", fontWeight: "700", fontSize: 16 }}>+ Create a map</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setJoinOpen(true)} style={{ borderColor: "#334155", borderWidth: 1, borderRadius: 12, paddingVertical: 14, alignSelf: "stretch", alignItems: "center" }}>
+              <Text style={{ color: "white", fontWeight: "700", fontSize: 16 }}>🔗 Join with a code</Text>
+            </TouchableOpacity>
           </View>
         )}
         {maps.map(m => (
@@ -615,7 +625,9 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
       try {
         const q = encodeURIComponent(query + " Vancouver BC");
         const res = await fetch(`https://nominatim.openstreetmap.org/search?q=${q}&format=json&limit=4`, { headers: { "User-Agent": "MyMapsApp/1.0" } });
-        const data: GeoResult[] = await res.json();
+        const raw: GeoResult[] = await res.json();
+        const seen = new Set<string>();
+        const data = raw.filter(r => { const k = r.display_name; if (seen.has(k)) return false; seen.add(k); return true; });
         setGeoResults(data);
         setGeoStatus(data.length === 0 ? "noresults" : "idle");
       } catch { setGeoStatus("noresults"); }
@@ -747,7 +759,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
             />
           </View>
 
-          {/* Bottom info panel — shows when a marker is tapped */}
+          {/* Bottom info panel: shows when a marker is tapped */}
           {selectedPlace && (
             <View style={styles.infoPanel}>
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" }}>
@@ -806,7 +818,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
             </ScrollView>
           </View>
           <FlatList data={filtered} keyExtractor={p => p.id} contentContainerStyle={{ padding: 12, gap: 10 }}
-            ListEmptyComponent={<View style={{ alignItems: "center", padding: 40 }}><Text style={{ fontSize: 40 }}>{mapList.emoji}</Text><Text style={{ color: "#94a3b8", marginTop: 8 }}>No places yet — add one!</Text></View>}
+            ListEmptyComponent={<View style={{ alignItems: "center", padding: 40 }}><Text style={{ fontSize: 40 }}>{mapList.emoji}</Text><Text style={{ color: "#94a3b8", marginTop: 8 }}>No places yet. Add one!</Text></View>}
             renderItem={({ item: p }) => (
               <TouchableOpacity style={[styles.card, selectedPlace?.id === p.id && styles.cardSelected]} onPress={() => focusOn(p)}>
                 <View style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 4 }}>
@@ -910,7 +922,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
                     <Text style={{ color: "#15803d", fontSize: 12, fontWeight: "600" }}>✅ Location set! ({form.lat?.toFixed(4)}, {form.lng?.toFixed(4)})</Text>
                   </View>
                 )}
-                {geoStatus === "noresults" && <Text style={{ color: "#f59e0b", fontSize: 12, marginTop: 4 }}>⚠️ No results — try a different name</Text>}
+                {geoStatus === "noresults" && <Text style={{ color: "#f59e0b", fontSize: 12, marginTop: 4 }}>⚠️ No results. Try a different name</Text>}
                 <View style={{ flexDirection: "row", alignItems: "center", marginTop: 10, gap: 8 }}>
                   <View style={{ flex: 1, height: 1, backgroundColor: "#e2e8f0" }} />
                   <Text style={{ color: "#94a3b8", fontSize: 12 }}>or</Text>
@@ -919,12 +931,12 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
                 <TouchableOpacity style={styles.pinBtn} onPress={() => {
                   setPinMode(true); setAddOpen(false); setTab("map");
                   if (Platform.OS === "web") {
-                    window.alert("Right-click anywhere on the map to drop a pin.");
+                    window.alert("Tap anywhere on the map to drop a pin.");
                   } else {
                     Alert.alert("Drop a pin", "Long-press anywhere on the map to set the location.", [{ text: "Got it" }]);
                   }
                 }}>
-                  <Text style={{ color: "#2563eb", fontWeight: "700", fontSize: 13 }}>{Platform.OS === "web" ? "📍 Right-click on map to drop a pin" : "📍 Long-press on map to drop a pin"}</Text>
+                  <Text style={{ color: "#2563eb", fontWeight: "700", fontSize: 13 }}>{Platform.OS === "web" ? "📍 Tap the map to drop a pin" : "📍 Long-press on map to drop a pin"}</Text>
                 </TouchableOpacity>
               </View>
               <View style={{ flexDirection: "row", gap: 12, marginTop: 8, marginBottom: 40 }}>
@@ -1002,7 +1014,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
 
       {pinMode && (
         <View style={styles.pinBanner}>
-          <Text style={{ color: "white", fontWeight: "700", fontSize: 13 }}>{Platform.OS === "web" ? "📍 Right-click to drop a pin" : "📍 Long-press to drop a pin"}</Text>
+          <Text style={{ color: "white", fontWeight: "700", fontSize: 13 }}>{Platform.OS === "web" ? "📍 Tap the map to drop a pin" : "📍 Long-press to drop a pin"}</Text>
           <TouchableOpacity onPress={() => { setPinMode(false); setAddOpen(true); }}>
             <Text style={{ color: "#f87171", fontWeight: "700" }}>Cancel</Text>
           </TouchableOpacity>

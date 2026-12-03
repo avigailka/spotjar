@@ -20,7 +20,7 @@
       attribution: '&copy; OpenStreetMap'
     }).addTo(map);
 
-    map.on('contextmenu', function(e) {
+    map.on('click contextmenu', function(e) {
       window.parent.postMessage({
         type: 'longpress',
         lat: e.latlng.lat,
