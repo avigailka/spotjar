@@ -279,11 +279,12 @@ export default function App() {
       }}
       onRemove={id => setMaps(ms => ms.filter(m => m.id !== id))}
       onMapJoined={async code => {
-        const { data: mapData } = await supabase.from("maps").select("*").eq("code", code.toUpperCase()).single();
-        if (!mapData) return false;
+        // Secure join: the database checks the code and adds this user as a member
+        const { data: joined, error: joinError } = await supabase.rpc("join_map_by_code", { p_code: code.trim().toUpperCase() });
+        const mapData = Array.isArray(joined) ? joined[0] : joined;
+        if (joinError || !mapData) return false;
         const { data: placesData } = await supabase.from("places").select("*").eq("map_id", mapData.id);
         const found: MapList = { ...mapData, places: placesData || [] };
-        await supabase.from("user_maps").upsert({ user_id: session.user.id, map_id: found.id });
         setMaps(ms => ms.find(m => m.id === found.id) ? ms : [...ms, found]);
         openMap(found);
         return true;
