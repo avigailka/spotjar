@@ -115,10 +115,12 @@ function AuthScreen({ onAuth }: { onAuth: (session: Session) => void }) {
           <Image source={require("../../assets/images/icon.png")} style={{ width: 80, height: 80, marginBottom: 12, borderRadius: 20 }} />
           <Text style={{ color: "white", fontSize: 28, fontWeight: "700", marginBottom: 4 }}>SpotJar</Text>
           <Text style={{ color: "#94a3b8", fontSize: 15, textAlign: "center" }}>Your jar of favourite spots, shared with friends</Text>
-          <View style={{ marginTop: 18, paddingHorizontal: 8 }}>
-            <Text style={{ color: "#cbd5e1", fontSize: 14, lineHeight: 21, textAlign: "center", marginBottom: 6 }}>Remember that amazing Italian place a friend mentioned… or was it Chinese? 🤔</Text>
-            <Text style={{ color: "#cbd5e1", fontSize: 14, lineHeight: 21, textAlign: "center" }}>SpotJar keeps track of your group's favourite spots, who recommended them and what to order. Never forget a gem again! 💎</Text>
-          </View>
+          {mode === "signup" && (
+            <View style={{ marginTop: 18, paddingHorizontal: 8 }}>
+              <Text style={{ color: "#cbd5e1", fontSize: 14, lineHeight: 21, textAlign: "center", marginBottom: 6 }}>Remember that amazing Italian place a friend mentioned… or was it Chinese? 🤔</Text>
+              <Text style={{ color: "#cbd5e1", fontSize: 14, lineHeight: 21, textAlign: "center" }}>SpotJar keeps track of your group's favourite spots, who recommended them and what to order. Never forget a gem again! 💎</Text>
+            </View>
+          )}
         </View>
 
         <View style={{ backgroundColor: "white", borderRadius: 20, padding: 24, shadowColor: "#000", shadowOpacity: 0.2, shadowRadius: 20 }}>
