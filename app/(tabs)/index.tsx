@@ -81,7 +81,9 @@ function Badge({ children, color = "#eff6ff", textColor = "#1d4ed8" }: { childre
 
 // ─── Invite links ─────────────────────────────────────────────────────────────
 
-const SITE_URL = "https://spotjar.netlify.app";
+// On the website, invite links use the address the site is opened from, so they keep working if the site moves.
+// The Android app has no address of its own, so it uses the main website address.
+const SITE_URL = Platform.OS === "web" && typeof window !== "undefined" ? window.location.origin : "https://spotjar.pages.dev";
 const SHARE_ICON = "share-outline" as const;
 type Invite = { code: string; name?: string };
 
