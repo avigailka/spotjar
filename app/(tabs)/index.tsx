@@ -5,6 +5,7 @@ import {
   KeyboardAvoidingView, Platform, ActivityIndicator, Image, Share,
 } from "react-native";
 import { SafeAreaView, SafeAreaProvider } from "react-native-safe-area-context";
+import { Ionicons } from "@expo/vector-icons";
 import SpotMap from "../../components/_SpotMap";
 import type { LongPressEvent } from "react-native-maps";
 import { createClient, Session } from "@supabase/supabase-js";
@@ -81,6 +82,7 @@ function Badge({ children, color = "#eff6ff", textColor = "#1d4ed8" }: { childre
 // ─── Invite links ─────────────────────────────────────────────────────────────
 
 const SITE_URL = "https://spotjar.netlify.app";
+const SHARE_ICON = "share-outline" as const;
 type Invite = { code: string; name?: string };
 
 function inviteLink(m: { code: string; name: string }) {
@@ -552,8 +554,9 @@ function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onMapCreated, 
                 </TouchableOpacity>
               )}
             </View>
-            <TouchableOpacity style={styles.codeTag} onPress={() => shareInvite(m)} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
-              <Text style={{ color: "#2563eb", fontSize: 11, fontWeight: "700", letterSpacing: 1 }}>CODE: {m.code}<Text style={{ color: "#94a3b8" }}>  ·  </Text>SHARE</Text>
+            <TouchableOpacity style={[styles.codeTag, { flexDirection: "row", alignItems: "center", gap: 6 }]} onPress={() => shareInvite(m)} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }} accessibilityLabel={`Share an invite link to ${m.name}`}>
+              <Text style={{ color: "#2563eb", fontSize: 11, fontWeight: "700", letterSpacing: 1 }}>CODE: {m.code}</Text>
+              <Ionicons name={SHARE_ICON} size={14} color="#2563eb" />
             </TouchableOpacity>
           </TouchableOpacity>
         ))}
@@ -1072,7 +1075,10 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
             <TouchableOpacity onPress={() => shareInvite(mapList)} activeOpacity={0.7} style={{ backgroundColor: "#f0f9ff", borderRadius: 12, padding: 16, alignItems: "center", borderWidth: 1.5, borderColor: "#bae6fd" }}>
               <Text style={{ fontSize: 32, fontWeight: "700", letterSpacing: 6, color: "#0369a1" }}>{mapList.code}</Text>
               <Text style={{ color: "#64748b", fontSize: 12, marginTop: 4 }}>Friends can join with this code</Text>
-              <Text style={{ color: "#2563eb", fontSize: 13, fontWeight: "700", marginTop: 10 }}>Tap to share an invite link →</Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 10 }}>
+                <Ionicons name={SHARE_ICON} size={16} color="#2563eb" />
+                <Text style={{ color: "#2563eb", fontSize: 13, fontWeight: "700" }}>Tap to share an invite link</Text>
+              </View>
             </TouchableOpacity>
           </View>
           <View style={styles.formGroup}>
