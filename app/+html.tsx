@@ -24,6 +24,34 @@ const telegramSetup = `
 })();
 `;
 
+// Some iPhones (e.g. iPhone SE-style phones on recent iOS) report a status bar height of 0 to
+// home-screen web apps, so content slides under the time and battery. When SpotJar runs as an
+// installed app on an iPhone and the phone reports 0, reserve the standard 20 points ourselves.
+const statusBarFallback = `
+(function () {
+  var ios = /iPhone|iPod/.test(navigator.userAgent);
+  var standalone = window.navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+  if (!ios || !standalone) return;
+  function check() {
+    var d = document.createElement('div');
+    d.style.cssText = 'position:fixed;top:0;left:0;height:0;visibility:hidden;padding-top:env(safe-area-inset-top)';
+    document.body.appendChild(d);
+    var reported = parseFloat(getComputedStyle(d).paddingTop) || 0;
+    d.remove();
+    var portrait = window.innerHeight > window.innerWidth;
+    document.documentElement.classList.toggle('sj-statusbar-fallback', reported === 0 && portrait);
+  }
+  if (document.body) check(); else document.addEventListener('DOMContentLoaded', check);
+  window.addEventListener('resize', function () { setTimeout(check, 200); });
+})();
+`;
+
+const statusBarCss = `
+html.sj-statusbar-fallback { background-color: #0f172a; }
+html.sj-statusbar-fallback #root,
+html.sj-statusbar-fallback [aria-modal="true"] { padding-top: 20px; box-sizing: border-box; }
+`;
+
 export default function Root({ children }: PropsWithChildren) {
   return (
     <html lang="en">
@@ -41,6 +69,8 @@ export default function Root({ children }: PropsWithChildren) {
         <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no, viewport-fit=cover" />
         <ScrollViewStyleReset />
         <script dangerouslySetInnerHTML={{ __html: telegramSetup }} />
+        <style dangerouslySetInnerHTML={{ __html: statusBarCss }} />
+        <script dangerouslySetInnerHTML={{ __html: statusBarFallback }} />
       </head>
       <body>{children}</body>
     </html>
