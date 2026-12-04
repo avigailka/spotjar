@@ -26,8 +26,7 @@ const telegramSetup = `
 
 // Some iPhones (e.g. iPhone SE-style phones on recent iOS) report a status bar height of 0 to
 // home-screen web apps, so content slides under the time and battery. When SpotJar runs as an
-// installed app on an iPhone and the phone reports 0, reserve the space ourselves: 20 points for the
-// status bar plus room for the soft blur iOS draws below it (48 points in total).
+// installed app on an iPhone and the phone reports 0, reserve the standard 20 points ourselves.
 const statusBarFallback = `
 (function () {
   var ios = /iPhone|iPod/.test(navigator.userAgent);
@@ -66,7 +65,7 @@ const statusBarFallback = `
 const statusBarCss = `
 html.sj-ios-app, html.sj-ios-app body { background-color: #0f172a; }
 html.sj-statusbar-fallback #root,
-html.sj-statusbar-fallback [aria-modal="true"] { padding-top: 48px; box-sizing: border-box; }
+html.sj-statusbar-fallback [aria-modal="true"] { padding-top: 20px; box-sizing: border-box; }
 `;
 
 export default function Root({ children }: PropsWithChildren) {
