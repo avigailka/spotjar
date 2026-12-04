@@ -71,6 +71,21 @@ const CATEGORY_PRESETS = ["Restaurants", "Cafés", "Hair Salons", "Parks", "Gyms
 
 // ─── Small components ─────────────────────────────────────────────────────────
 
+// ─── List search ──────────────────────────────────────────────────────────────
+
+// Lowercase, without accents or extra spaces, so "cafe " finds "Café"
+function normalizeText(s?: string) {
+  return (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+}
+
+// Every word typed must appear somewhere in the place's details
+function placeMatches(p: Place, query: string) {
+  const words = normalizeText(query).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return true;
+  const text = normalizeText([p.name, p.category, p.area, p.vibe, p.dish, p.notes, p.recommender].join(" "));
+  return words.every(w => text.includes(w));
+}
+
 // ─── Directions ───────────────────────────────────────────────────────────────
 
 type NavApp = "google" | "waze" | "apple";
@@ -776,8 +791,14 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
   const isOwner = mapList.owner_id === userId;
   const placesCount = mapList.places.length;
 
+  const recommenders = Array.from(new Set([
+    ...mapList.members,
+    ...mapList.places.map(p => (p.recommender || "").trim()).filter(Boolean),
+  ]));
+  const filtersOn = !!(filters.search.trim() || filters.recommender || filters.price || filters.minRating);
+
   const filtered = mapList.places.filter(p => {
-    if (filters.search && !p.name.toLowerCase().includes(filters.search.toLowerCase()) && !(p.notes || "").toLowerCase().includes(filters.search.toLowerCase())) return false;
+    if (filters.search && !placeMatches(p, filters.search)) return false;
     if (filters.recommender && p.recommender !== filters.recommender) return false;
     if (filters.price && p.price !== filters.price) return false;
     if (filters.minRating && (p.rating || 0) < filters.minRating) return false;
@@ -984,7 +1005,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
               <TouchableOpacity style={[styles.chip, !filters.recommender && styles.chipActive]} onPress={() => setFilters(f => ({ ...f, recommender: "" }))}>
                 <Text style={[styles.chipText, !filters.recommender && styles.chipTextActive]}>All</Text>
               </TouchableOpacity>
-              {mapList.members.map(m => (
+              {recommenders.map(m => (
                 <TouchableOpacity key={m} style={[styles.chip, filters.recommender === m && styles.chipActive]}
                   onPress={() => setFilters(f => ({ ...f, recommender: filters.recommender === m ? "" : m }))}>
                   <Text style={[styles.chipText, filters.recommender === m && styles.chipTextActive]}>{m}</Text>
@@ -1007,7 +1028,19 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
             </ScrollView>
           </View>
           <FlatList data={filtered} keyExtractor={p => p.id} contentContainerStyle={{ padding: 12, gap: 10 }}
-            ListEmptyComponent={<View style={{ alignItems: "center", padding: 40 }}><Text style={{ fontSize: 40 }}>{mapList.emoji}</Text><Text style={{ color: "#94a3b8", marginTop: 8 }}>No places yet. Add one!</Text></View>}
+            ListEmptyComponent={
+              mapList.places.length > 0 && filtersOn ? (
+                <View style={{ alignItems: "center", padding: 40 }}>
+                  <Text style={{ fontSize: 36 }}>🔍</Text>
+                  <Text style={{ color: "#64748b", marginTop: 8, fontWeight: "600" }}>No places match your search</Text>
+                  <TouchableOpacity onPress={() => setFilters({ search: "", recommender: "", price: "", minRating: 0 })} style={{ marginTop: 12, borderWidth: 1, borderColor: "#cbd5e1", borderRadius: 10, paddingVertical: 8, paddingHorizontal: 16 }}>
+                    <Text style={{ color: "#2563eb", fontWeight: "700" }}>Clear filters</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <View style={{ alignItems: "center", padding: 40 }}><Text style={{ fontSize: 40 }}>{mapList.emoji}</Text><Text style={{ color: "#94a3b8", marginTop: 8 }}>No places yet. Add one!</Text></View>
+              )
+            }
             renderItem={({ item: p }) => (
               <TouchableOpacity style={[styles.card, selectedPlace?.id === p.id && styles.cardSelected]} onPress={() => focusOn(p)}>
                 <View style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 4 }}>
