@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from "react";
 import {
   View, Text, ScrollView, TextInput, TouchableOpacity,
   Modal, StyleSheet, Alert, FlatList,
-  KeyboardAvoidingView, Platform, ActivityIndicator, Image,
+  KeyboardAvoidingView, Platform, ActivityIndicator, Image, Share,
 } from "react-native";
 import { SafeAreaView, SafeAreaProvider } from "react-native-safe-area-context";
 import SpotMap from "../../components/_SpotMap";
@@ -78,8 +78,71 @@ function Badge({ children, color = "#eff6ff", textColor = "#1d4ed8" }: { childre
 
 // ─── Auth Screen ──────────────────────────────────────────────────────────────
 
-function AuthScreen({ onAuth }: { onAuth: (session: Session) => void }) {
-  const [mode, setMode] = useState<"login" | "signup">("login");
+// ─── Invite links ─────────────────────────────────────────────────────────────
+
+const SITE_URL = "https://spotjar.netlify.app";
+type Invite = { code: string; name?: string };
+
+function inviteLink(m: { code: string; name: string }) {
+  return `${SITE_URL}/?join=${encodeURIComponent(m.code)}&n=${encodeURIComponent(m.name)}`;
+}
+
+async function shareInvite(m: { code: string; name: string }) {
+  const url = inviteLink(m);
+  const text = `Join my "${m.name}" map on SpotJar! 🫙`;
+  if (Platform.OS !== "web") {
+    try { await Share.share({ message: `${text} ${url}` }); } catch {}
+    return;
+  }
+  const nav: any = typeof navigator !== "undefined" ? navigator : null;
+  if (nav?.share) {
+    try { await nav.share({ title: "SpotJar", text, url }); return; }
+    catch (e: any) { if (e?.name === "AbortError") return; }
+  }
+  try { await nav.clipboard.writeText(`${text} ${url}`); window.alert("Invite link copied! Paste it to a friend."); }
+  catch { window.prompt("Copy this invite link:", url); }
+}
+
+// Reads an invite from the address (?join=CODE&n=Name) or from a Telegram start link (startapp=CODE)
+function readInviteFromUrl(): Invite | null {
+  if (Platform.OS !== "web" || typeof window === "undefined") return null;
+  try {
+    const q = new URLSearchParams(window.location.search);
+    let code = q.get("join") || q.get("tgWebAppStartParam");
+    if (!code) code = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("tgWebAppStartParam");
+    if (code && /^[A-Za-z0-9]{4,12}$/.test(code)) {
+      const name = (q.get("n") || "").slice(0, 60) || undefined;
+      return { code: code.toUpperCase(), name };
+    }
+  } catch {}
+  return null;
+}
+
+function clearInviteFromAddressBar() {
+  if (Platform.OS !== "web") return;
+  setTimeout(() => {
+    try {
+      const u = new URL(window.location.href);
+      if (!u.searchParams.has("join")) return;
+      u.searchParams.delete("join"); u.searchParams.delete("n");
+      window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash);
+    } catch {}
+  }, 300);
+}
+
+function savePendingInvite(inv: Invite | null) {
+  try {
+    if (inv) window.localStorage.setItem("spotjar_pending_invite", JSON.stringify(inv));
+    else window.localStorage.removeItem("spotjar_pending_invite");
+  } catch {}
+}
+
+function loadPendingInvite(): Invite | null {
+  try { const v = window.localStorage.getItem("spotjar_pending_invite"); return v ? JSON.parse(v) : null; } catch { return null; }
+}
+
+function AuthScreen({ onAuth, invite }: { onAuth: (session: Session) => void; invite?: Invite | null }) {
+  const [mode, setMode] = useState<"login" | "signup">(invite ? "signup" : "login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -111,6 +174,12 @@ function AuthScreen({ onAuth }: { onAuth: (session: Session) => void }) {
   return (
     <SafeAreaView style={[styles.container, { justifyContent: "center" }]}>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, justifyContent: "center", padding: 24 }}>
+        {invite && (
+          <View style={{ backgroundColor: "#1e3a8a", borderRadius: 12, padding: 12, marginBottom: 20, alignItems: "center" }}>
+            <Text style={{ color: "#dbeafe", fontSize: 13 }}>You've been invited to join</Text>
+            <Text style={{ color: "white", fontSize: 16, fontWeight: "700", marginTop: 2 }}>{invite.name || "a map on SpotJar"}</Text>
+          </View>
+        )}
         <View style={{ alignItems: "center", marginBottom: 32 }}>
           <Image source={require("../../assets/images/icon.png")} style={{ width: 80, height: 80, marginBottom: 12, borderRadius: 20 }} />
           <Text style={{ color: "white", fontSize: 28, fontWeight: "700", marginBottom: 4 }}>SpotJar</Text>
@@ -157,7 +226,7 @@ function AuthScreen({ onAuth }: { onAuth: (session: Session) => void }) {
           ) : null}
 
           <TouchableOpacity style={[styles.btnPrimary, { alignItems: "center", paddingVertical: 14 }]} onPress={handleSubmit} disabled={loading}>
-            {loading ? <ActivityIndicator color="white" /> : <Text style={{ color: "white", fontWeight: "700", fontSize: 16 }}>{mode === "login" ? "Log In →" : "Create Account →"}</Text>}
+            {loading ? <ActivityIndicator color="white" /> : <Text style={{ color: "white", fontWeight: "700", fontSize: 16 }}>{invite ? (mode === "login" ? "Log In and Join →" : "Sign Up and Join →") : (mode === "login" ? "Log In →" : "Create Account →")}</Text>}
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
@@ -174,6 +243,47 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [screen, setScreen] = useState<"home" | "map">("home");
   const [activeMap, setActiveMap] = useState<MapList | null>(null);
+  const [pendingInvite, setPendingInvite] = useState<Invite | null>(null);
+  const joiningRef = useRef(false);
+
+  // Pick up an invite link once, remember it through sign-up / email confirmation, then tidy the address bar
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const fromUrl = readInviteFromUrl();
+    const inv = fromUrl || loadPendingInvite();
+    if (fromUrl) savePendingInvite(fromUrl);
+    if (inv) setPendingInvite(inv);
+  }, []);
+
+  async function joinByCode(code: string): Promise<boolean> {
+    if (!session) return false;
+    // Secure join: the database checks the code and adds this user as a member
+    const { data: joined, error: joinError } = await supabase.rpc("join_map_by_code", { p_code: code.trim().toUpperCase() });
+    const mapData = Array.isArray(joined) ? joined[0] : joined;
+    if (joinError || !mapData) return false;
+    const { data: placesData } = await supabase.from("places").select("*").eq("map_id", mapData.id);
+    const found: MapList = { ...mapData, places: placesData || [] };
+    setMaps(ms => ms.find(m => m.id === found.id) ? ms : [...ms, found]);
+    openMap(found);
+    return true;
+  }
+
+  // Once logged in and maps are loaded, use the pending invite
+  useEffect(() => {
+    if (!session || loading || !pendingInvite || joiningRef.current) return;
+    joiningRef.current = true;
+    const inv = pendingInvite;
+    savePendingInvite(null);
+    setPendingInvite(null);
+    joinByCode(inv.code).then(ok => {
+      clearInviteFromAddressBar();
+      if (!ok) {
+        const msg = "That invite link didn't work. Ask your friend for the map's code and use Join a Map.";
+        Platform.OS === "web" ? window.alert(msg) : Alert.alert("Invite didn't work", msg);
+      }
+      joiningRef.current = false;
+    });
+  }, [session, loading, pendingInvite]);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -247,7 +357,7 @@ export default function App() {
     return (
       <View style={{ flex: 1, alignItems: "center", backgroundColor: "#0f172a" }}>
         <View style={{ flex: 1, width: "100%", maxWidth: Platform.OS === "web" ? 480 : undefined }}>
-          <AuthScreen onAuth={setSession} />
+          <AuthScreen onAuth={setSession} invite={pendingInvite} />
         </View>
       </View>
     );
@@ -284,17 +394,7 @@ export default function App() {
         setMaps(ms => [...ms, m]);
       }}
       onRemove={id => setMaps(ms => ms.filter(m => m.id !== id))}
-      onMapJoined={async code => {
-        // Secure join: the database checks the code and adds this user as a member
-        const { data: joined, error: joinError } = await supabase.rpc("join_map_by_code", { p_code: code.trim().toUpperCase() });
-        const mapData = Array.isArray(joined) ? joined[0] : joined;
-        if (joinError || !mapData) return false;
-        const { data: placesData } = await supabase.from("places").select("*").eq("map_id", mapData.id);
-        const found: MapList = { ...mapData, places: placesData || [] };
-        setMaps(ms => ms.find(m => m.id === found.id) ? ms : [...ms, found]);
-        openMap(found);
-        return true;
-      }}
+      onMapJoined={joinByCode}
     />
     </View>
     </View>
@@ -452,9 +552,9 @@ function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onMapCreated, 
                 </TouchableOpacity>
               )}
             </View>
-            <View style={styles.codeTag}>
-              <Text style={{ color: "#2563eb", fontSize: 11, fontWeight: "700", letterSpacing: 1 }}>CODE: {m.code}</Text>
-            </View>
+            <TouchableOpacity style={styles.codeTag} onPress={() => shareInvite(m)} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
+              <Text style={{ color: "#2563eb", fontSize: 11, fontWeight: "700", letterSpacing: 1 }}>CODE: {m.code}<Text style={{ color: "#94a3b8" }}>  ·  </Text>SHARE</Text>
+            </TouchableOpacity>
           </TouchableOpacity>
         ))}
       </ScrollView>
@@ -969,10 +1069,11 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
           </View>
           <View style={[styles.formGroup, { marginTop: 8 }]}>
             <Text style={styles.formLabel}>Share Code</Text>
-            <View style={{ backgroundColor: "#f0f9ff", borderRadius: 12, padding: 16, alignItems: "center", borderWidth: 1.5, borderColor: "#bae6fd" }}>
+            <TouchableOpacity onPress={() => shareInvite(mapList)} activeOpacity={0.7} style={{ backgroundColor: "#f0f9ff", borderRadius: 12, padding: 16, alignItems: "center", borderWidth: 1.5, borderColor: "#bae6fd" }}>
               <Text style={{ fontSize: 32, fontWeight: "700", letterSpacing: 6, color: "#0369a1" }}>{mapList.code}</Text>
-              <Text style={{ color: "#64748b", fontSize: 12, marginTop: 4 }}>Share this code with friends so they can join</Text>
-            </View>
+              <Text style={{ color: "#64748b", fontSize: 12, marginTop: 4 }}>Friends can join with this code</Text>
+              <Text style={{ color: "#2563eb", fontSize: 13, fontWeight: "700", marginTop: 10 }}>Tap to share an invite link →</Text>
+            </TouchableOpacity>
           </View>
           <View style={styles.formGroup}>
             <Text style={styles.formLabel}>Members</Text>
