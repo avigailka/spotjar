@@ -71,6 +71,13 @@ const CATEGORY_PRESETS = ["Restaurants", "Cafés", "Hair Salons", "Parks", "Gyms
 
 // ─── Small components ─────────────────────────────────────────────────────────
 
+// ─── Names ────────────────────────────────────────────────────────────────────
+
+// The name a person chose at sign-up (or when first joining a map), shown on shared maps
+function myName(session: Session | null): string {
+  return ((session?.user?.user_metadata as any)?.display_name || "").trim();
+}
+
 // ─── List search ──────────────────────────────────────────────────────────────
 
 // Lowercase, without accents or extra spaces, so "cafe " finds "Café"
@@ -224,17 +231,19 @@ function AuthScreen({ onAuth, invite }: { onAuth: (session: Session) => void; in
   const [mode, setMode] = useState<"login" | "signup">(invite ? "signup" : "login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
   async function handleSubmit() {
+    if (mode === "signup" && !name.trim()) { setError("Please enter your name"); return; }
     if (!email.trim() || !password.trim()) { setError("Please enter email and password"); return; }
     if (password.length < 6) { setError("Password must be at least 6 characters"); return; }
     setLoading(true);
     setError("");
     try {
       if (mode === "signup") {
-        const { data, error } = await supabase.auth.signUp({ email: email.trim(), password });
+        const { data, error } = await supabase.auth.signUp({ email: email.trim(), password, options: { data: { display_name: name.trim().slice(0, 40) } } });
         if (error) throw error;
         if (data.session) onAuth(data.session);
         else setError("Check your email to confirm your account!");
@@ -284,6 +293,14 @@ function AuthScreen({ onAuth, invite }: { onAuth: (session: Session) => void; in
             ))}
           </View>
 
+          {mode === "signup" && (
+            <View style={styles.formGroup}>
+              <Text style={styles.formLabel}>Your name</Text>
+              <TextInput style={styles.formInput} value={name} onChangeText={setName}
+                placeholder="Shown to friends on shared maps" placeholderTextColor="#94a3b8"
+                autoCapitalize="words" autoCorrect={false} maxLength={40} />
+            </View>
+          )}
           <View style={styles.formGroup}>
             <Text style={styles.formLabel}>Email</Text>
             <TextInput style={styles.formInput} value={email} onChangeText={setEmail}
@@ -323,6 +340,8 @@ export default function App() {
   const [screen, setScreen] = useState<"home" | "map">("home");
   const [activeMap, setActiveMap] = useState<MapList | null>(null);
   const [pendingInvite, setPendingInvite] = useState<Invite | null>(null);
+  const [namePrompt, setNamePrompt] = useState<{ resolve: (name: string | null) => void } | null>(null);
+  const [nameDraft, setNameDraft] = useState("");
   const joiningRef = useRef(false);
 
   // Pick up an invite link once, remember it through sign-up / email confirmation, then tidy the address bar
@@ -334,15 +353,27 @@ export default function App() {
     if (inv) setPendingInvite(inv);
   }, []);
 
-  async function joinByCode(code: string): Promise<boolean> {
+  // Asks once for a name (accounts made before names existed), and saves it to the account
+  function askForName(): Promise<string | null> {
+    return new Promise(resolve => setNamePrompt({ resolve }));
+  }
+
+  async function joinByCode(code: string): Promise<boolean | "cancelled"> {
     if (!session) return false;
-    // Secure join: the database checks the code and adds this user as a member
-    const { data: joined, error: joinError } = await supabase.rpc("join_map_by_code", { p_code: code.trim().toUpperCase() });
+    let name = myName(session);
+    if (!name) {
+      const typed = await askForName();
+      if (!typed) return "cancelled";
+      name = typed;
+      await supabase.auth.updateUser({ data: { display_name: name } });
+    }
+    // Secure join: the database checks the code, adds this user to the map, and adds their name to the members
+    const { data: joined, error: joinError } = await supabase.rpc("join_map_by_code", { p_code: code.trim().toUpperCase(), p_name: name });
     const mapData = Array.isArray(joined) ? joined[0] : joined;
     if (joinError || !mapData) return false;
     const { data: placesData } = await supabase.from("places").select("*").eq("map_id", mapData.id);
     const found: MapList = { ...mapData, places: placesData || [] };
-    setMaps(ms => ms.find(m => m.id === found.id) ? ms : [...ms, found]);
+    setMaps(ms => ms.find(m => m.id === found.id) ? ms.map(m => m.id === found.id ? found : m) : [...ms, found]);
     openMap(found);
     return true;
   }
@@ -356,7 +387,7 @@ export default function App() {
     setPendingInvite(null);
     joinByCode(inv.code).then(ok => {
       clearInviteFromAddressBar();
-      if (!ok) {
+      if (ok === false) {
         const msg = "That invite link didn't work. Ask your friend for the map's code and use Join a Map.";
         Platform.OS === "web" ? window.alert(msg) : Alert.alert("Invite didn't work", msg);
       }
@@ -474,23 +505,46 @@ export default function App() {
       }}
       onRemove={id => setMaps(ms => ms.filter(m => m.id !== id))}
       onMapJoined={joinByCode}
+      myName={myName(session)}
     />
     </View>
     </View>
+    {/* Asked once, for accounts made before names existed */}
+    <Modal visible={!!namePrompt} transparent animationType="fade" onRequestClose={() => { namePrompt?.resolve(null); setNamePrompt(null); }}>
+      <View style={{ flex: 1, backgroundColor: "rgba(15,23,42,0.6)", justifyContent: "center", padding: 24 }}>
+        <View style={{ backgroundColor: "white", borderRadius: 16, padding: 20, width: "100%", maxWidth: 420, alignSelf: "center" }}>
+          <Text style={{ fontSize: 18, fontWeight: "700", color: "#0f172a" }}>What's your name?</Text>
+          <Text style={{ fontSize: 13, color: "#64748b", marginTop: 4, marginBottom: 12 }}>Friends will see it on the maps you share, so they know who recommended what.</Text>
+          <TextInput style={styles.formInput} value={nameDraft} onChangeText={setNameDraft} placeholder="Your name" placeholderTextColor="#94a3b8"
+            autoCapitalize="words" autoCorrect={false} maxLength={40} autoFocus
+            onSubmitEditing={() => { if (nameDraft.trim()) { namePrompt?.resolve(nameDraft.trim()); setNamePrompt(null); setNameDraft(""); } }} />
+          <View style={{ flexDirection: "row", gap: 10, marginTop: 14 }}>
+            <TouchableOpacity style={[styles.btnGhost2, { flex: 1, alignItems: "center" }]} onPress={() => { namePrompt?.resolve(null); setNamePrompt(null); setNameDraft(""); }}>
+              <Text style={{ color: "#64748b", fontWeight: "700" }}>Cancel</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.btnPrimary, { flex: 1, alignItems: "center", opacity: nameDraft.trim() ? 1 : 0.5 }]}
+              onPress={() => { if (nameDraft.trim()) { namePrompt?.resolve(nameDraft.trim()); setNamePrompt(null); setNameDraft(""); } }}>
+              <Text style={{ color: "white", fontWeight: "700" }}>Continue</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
     </SafeAreaProvider>
   );
 }
 
 // ─── Home Screen ──────────────────────────────────────────────────────────────
 
-function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onMapCreated, onMapJoined, onRemove }: {
+function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onMapCreated, onMapJoined, onRemove, myName: ownName }: {
   maps: MapList[];
   userId: string;
   userEmail: string;
   onOpen: (m: MapList) => void;
   onSignOut: () => void;
   onMapCreated: (m: MapList) => void;
-  onMapJoined: (code: string) => Promise<boolean>;
+  onMapJoined: (code: string) => Promise<boolean | "cancelled">;
+  myName?: string;
   onRemove: (id: string) => void;
 }) {
   const [createOpen, setCreateOpen] = useState(false);
@@ -520,7 +574,9 @@ function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onMapCreated, 
       emoji: cEmoji,
       category: cCategory === "Custom…" ? cCustomCat.trim() || "Places" : cCategory,
       code: generateCode(),
-      members: cMembers,
+      // The creator is a member too (by the name they chose), plus any names typed in
+      members: Array.from(new Set([...(ownName ? [ownName] : []), ...cMembers].map(n => n.trim()).filter(Boolean)))
+        .filter((n, i, all) => all.findIndex(x => x.toLowerCase() === n.toLowerCase()) === i),
       created_at: Date.now(),
       owner_id: userId,
     };
@@ -536,6 +592,7 @@ function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onMapCreated, 
 
   async function handleJoin() {
     const success = await onMapJoined(joinCode);
+    if (success === "cancelled") return;
     if (!success) setJoinError("No map found with that code. Check with your friend!");
     else { setJoinOpen(false); setJoinCode(""); setJoinError(""); }
   }
@@ -689,27 +746,7 @@ function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onMapCreated, 
                   <TextInput style={[styles.formInput, { marginTop: 8 }]} value={cCustomCat} onChangeText={setCCustomCat} placeholder="Type your category…" placeholderTextColor="#94a3b8" />
                 )}
               </View>
-              <View style={styles.formGroup}>
-                <Text style={styles.formLabel}>Add Friends (optional)</Text>
-                <Text style={{ color: "#94a3b8", fontSize: 12, marginBottom: 8 }}>You can also share the map code with them later</Text>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
-                  {cMembers.map(m => (
-                    <View key={m} style={{ flexDirection: "row", alignItems: "center", backgroundColor: "#eff6ff", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20, gap: 4 }}>
-                      <Text style={{ color: "#1d4ed8", fontWeight: "700", fontSize: 13 }}>{m}</Text>
-                      <TouchableOpacity onPress={() => setCMembers(ms => ms.filter(x => x !== m))}>
-                        <Text style={{ color: "#93c5fd", fontWeight: "700" }}>✕</Text>
-                      </TouchableOpacity>
-                    </View>
-                  ))}
-                </View>
-                <View style={{ flexDirection: "row", gap: 8 }}>
-                  <TextInput style={[styles.formInput, { flex: 1 }]} value={cMemberName} onChangeText={setCMemberName} placeholder="Friend's name…" placeholderTextColor="#94a3b8"
-                    onSubmitEditing={() => { if (cMemberName.trim()) { setCMembers(ms => [...ms, cMemberName.trim()]); setCMemberName(""); } }} />
-                  <TouchableOpacity style={styles.btnPrimary} onPress={() => { if (cMemberName.trim()) { setCMembers(ms => [...ms, cMemberName.trim()]); setCMemberName(""); } }}>
-                    <Text style={{ color: "white", fontWeight: "700" }}>Add</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
+              <Text style={{ color: "#94a3b8", fontSize: 12, marginBottom: 12 }}>After creating it, share the map's code or invite link. Friends who join appear as members under their own names.</Text>
               <View style={{ flexDirection: "row", gap: 12, marginTop: 8, marginBottom: 40 }}>
                 <TouchableOpacity style={[styles.btnGhost2, { flex: 1, alignItems: "center" }]} onPress={() => setCreateOpen(false)}>
                   <Text style={{ color: "#64748b", fontWeight: "700" }}>Cancel</Text>
@@ -773,11 +810,11 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
   const [filters, setFilters] = useState({ search: "", recommender: "", price: "", minRating: 0 });
   const [addOpen, setAddOpen] = useState(false);
   const [directionsFor, setDirectionsFor] = useState<Place | null>(null);
+  const [recOther, setRecOther] = useState(false); // "Someone else…" chosen in Recommended By
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [form, setForm] = useState<Partial<Place>>({});
   const [selectedPlace, setSelectedPlace] = useState<Place | null>(null);
-  const [newMember, setNewMember] = useState("");
   const [pinMode, setPinMode] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -858,6 +895,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
   function openAdd(p?: Place) {
     setEditing(p ? p.id : null);
     setForm(p ? { ...p } : { rating: 0 });
+    setRecOther(!!p?.recommender && !mapList.members.includes(p.recommender));
     setGeoQuery(""); setGeoResults([]);
     setGeoStatus(p?.lat ? "success" : "idle");
     setPinMode(false); setAddOpen(true);
@@ -1128,11 +1166,18 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
                 <Text style={styles.formLabel}>Recommended By</Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                   {mapList.members.map(m => (
-                    <TouchableOpacity key={m} style={[styles.chip, form.recommender === m && styles.chipActive]} onPress={() => setForm(f => ({ ...f, recommender: m }))}>
-                      <Text style={[styles.chipText, form.recommender === m && styles.chipTextActive]}>{m}</Text>
+                    <TouchableOpacity key={m} style={[styles.chip, !recOther && form.recommender === m && styles.chipActive]} onPress={() => { setRecOther(false); setForm(f => ({ ...f, recommender: m })); }}>
+                      <Text style={[styles.chipText, !recOther && form.recommender === m && styles.chipTextActive]}>{m}</Text>
                     </TouchableOpacity>
                   ))}
+                  <TouchableOpacity style={[styles.chip, recOther && styles.chipActive]} onPress={() => { if (!recOther) { setRecOther(true); setForm(f => ({ ...f, recommender: "" })); } }}>
+                    <Text style={[styles.chipText, recOther && styles.chipTextActive]}>Someone else…</Text>
+                  </TouchableOpacity>
                 </ScrollView>
+                {recOther && (
+                  <TextInput style={[styles.formInput, { marginTop: 8 }]} value={form.recommender || ""} onChangeText={t => setForm(f => ({ ...f, recommender: t }))}
+                    placeholder="Who recommended it? (e.g. Mom, Dana from work)" placeholderTextColor="#94a3b8" maxLength={100} autoCapitalize="words" autoFocus />
+                )}
               </View>
               <View style={styles.formGroup}>
                 <Text style={styles.formLabel}>Rating</Text>
@@ -1221,24 +1266,23 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
           </View>
           <View style={styles.formGroup}>
             <Text style={styles.formLabel}>Members</Text>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
               {mapList.members.map(m => (
                 <View key={m} style={{ flexDirection: "row", alignItems: "center", backgroundColor: "#eff6ff", paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, gap: 6 }}>
                   <Text style={{ color: "#1d4ed8", fontWeight: "700" }}>{m}</Text>
-                  <TouchableOpacity onPress={() => updateMembers(mapList.members.filter(x => x !== m))}>
-                    <Text style={{ color: "#93c5fd", fontWeight: "700" }}>✕</Text>
-                  </TouchableOpacity>
+                  {isOwner && (
+                    <TouchableOpacity onPress={() => updateMembers(mapList.members.filter(x => x !== m))} accessibilityLabel={`Remove the ${m} name tag`}>
+                      <Text style={{ color: "#93c5fd", fontWeight: "700" }}>✕</Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
               ))}
               {mapList.members.length === 0 && <Text style={{ color: "#94a3b8", fontSize: 13 }}>No members yet</Text>}
             </View>
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              <TextInput style={[styles.formInput, { flex: 1 }]} value={newMember} onChangeText={setNewMember} placeholder="Add a member…" placeholderTextColor="#94a3b8"
-                onSubmitEditing={() => { if (newMember.trim()) { updateMembers([...mapList.members, newMember.trim()]); setNewMember(""); } }} />
-              <TouchableOpacity style={styles.btnPrimary} onPress={() => { if (newMember.trim()) { updateMembers([...mapList.members, newMember.trim()]); setNewMember(""); } }}>
-                <Text style={{ color: "white", fontWeight: "700" }}>Add</Text>
-              </TouchableOpacity>
-            </View>
+            <Text style={{ color: "#94a3b8", fontSize: 12, lineHeight: 17 }}>
+              Friends join with the code or an invite link and appear here under their own names.
+              {isOwner ? " ✕ removes a name tag (it doesn't remove their access to the map)." : ""}
+            </Text>
           </View>
           {isOwner && (
             <TouchableOpacity style={{ backgroundColor: "#fef2f2", borderRadius: 12, padding: 14, alignItems: "center", borderWidth: 1.5, borderColor: "#fecaca", marginTop: 20 }} onPress={() => {
