@@ -1,0 +1,3 @@
+# SpotJar moved to Cloudflare Pages. Send every old Netlify address to the same place on the new site.
+# (Query strings like ?join=CODE are carried over automatically.)
+/*  https://spotjar.pages.dev/:splat  301!
