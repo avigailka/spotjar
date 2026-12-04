@@ -32,7 +32,21 @@ type MapList = {
   created_at: number; owner_id?: string;
 };
 
-type GeoResult = { display_name: string; lat: string; lon: string };
+type GeoResult = { display_name: string; lat: string; lon: string; name?: string; address?: Record<string, string> };
+
+// Title for a location result: its name, or else its street address
+function geoTitle(r: GeoResult) {
+  const a = r.address || {};
+  const street = [a.house_number, a.road].filter(Boolean).join(" ");
+  return r.name || street || r.display_name.split(",")[0];
+}
+
+// Second line: neighbourhood, city, country (so results from different cities are easy to tell apart)
+function geoSubtitle(r: GeoResult) {
+  const a = r.address || {};
+  const parts = [a.neighbourhood || a.suburb || a.quarter, a.city || a.town || a.village || a.municipality, a.country].filter(Boolean);
+  return parts.length ? Array.from(new Set(parts)).join(", ") : r.display_name.split(",").slice(1, 3).join(",");
+}
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -732,7 +746,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
       try {
         // Search near the places already in this map first, then anywhere else
         const q = encodeURIComponent(query.trim());
-        const base = `https://nominatim.openstreetmap.org/search?q=${q}&format=json&limit=5`;
+        const base = `https://nominatim.openstreetmap.org/search?q=${q}&format=jsonv2&addressdetails=1&limit=5`;
         // No custom headers: iPhones would then block the request (browsers identify the site to OpenStreetMap themselves)
         const pts = mapList.places.filter(p => typeof p.lat === "number" && typeof p.lng === "number");
         let nearby: GeoResult[] = [];
@@ -762,7 +776,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
 
   function pickGeoResult(r: GeoResult) {
     setForm(f => ({ ...f, lat: parseFloat(r.lat), lng: parseFloat(r.lon) }));
-    setGeoQuery(r.display_name.split(",")[0]);
+    setGeoQuery(geoTitle(r));
     setGeoResults([]); setGeoStatus("success");
   }
 
@@ -1036,8 +1050,8 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
                   <View style={styles.geoDropdown}>
                     {geoResults.map((r, i) => (
                       <TouchableOpacity key={i} style={[styles.geoResult, i < geoResults.length - 1 && { borderBottomWidth: 1, borderBottomColor: "#f1f5f9" }]} onPress={() => pickGeoResult(r)}>
-                        <Text style={{ fontSize: 13, color: "#0f172a", fontWeight: "600" }} numberOfLines={1}>{r.display_name.split(",")[0]}</Text>
-                        <Text style={{ fontSize: 11, color: "#94a3b8", marginTop: 1 }} numberOfLines={1}>{r.display_name.split(",").slice(1,3).join(",")}</Text>
+                        <Text style={{ fontSize: 13, color: "#0f172a", fontWeight: "600" }} numberOfLines={1}>{geoTitle(r)}</Text>
+                        <Text style={{ fontSize: 11, color: "#94a3b8", marginTop: 1 }} numberOfLines={1}>{geoSubtitle(r)}</Text>
                       </TouchableOpacity>
                     ))}
                   </View>
