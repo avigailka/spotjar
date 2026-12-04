@@ -2,8 +2,9 @@
 <html>
 <head>
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <!-- Leaflet 1.9.4, hosted with SpotJar (public/vendor/leaflet). The integrity values are Leaflet's official fingerprints. -->
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="/>
+  <script src="/vendor/leaflet/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="></script>
   <style>
     html, body, #map { height: 100%; width: 100%; margin: 0; padding: 0; }
   </style>
@@ -13,41 +14,42 @@
   <script>
     var DEFAULT_LAT = 49.2827;
     var DEFAULT_LNG = -123.1207;
+    var ORIGIN = window.location.origin; // only talk to SpotJar itself
     var map = L.map('map').setView([DEFAULT_LAT, DEFAULT_LNG], 13);
     var markers = [];
+
+    function send(msg) { window.parent.postMessage(msg, ORIGIN); }
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap'
     }).addTo(map);
 
     map.on('click contextmenu', function(e) {
-      window.parent.postMessage({
-        type: 'longpress',
-        lat: e.latlng.lat,
-        lng: e.latlng.lng
-      }, '*');
+      send({ type: 'longpress', lat: e.latlng.lat, lng: e.latlng.lng });
     });
 
     window.addEventListener('message', function(e) {
-      if (e.data.type === 'updateMarkers') {
+      // Ignore messages that don't come from the SpotJar page this map sits in
+      if (e.source !== window.parent || e.origin !== ORIGIN) return;
+      var data = e.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.type === 'updateMarkers' && Array.isArray(data.places)) {
         markers.forEach(function(m) { m.remove(); });
         markers = [];
-        e.data.places.forEach(function(p) {
-          if (p.lat && p.lng) {
+        data.places.forEach(function(p) {
+          if (typeof p.lat === 'number' && typeof p.lng === 'number') {
             var mk = L.marker([p.lat, p.lng]).addTo(map);
-            mk.on('click', function() {
-              window.parent.postMessage({ type: 'markerClick', place: p }, '*');
-            });
+            mk.on('click', function() { send({ type: 'markerClick', place: p }); });
             markers.push(mk);
           }
         });
       }
-      if (e.data.type === 'setLocation') {
-        map.setView([e.data.lat, e.data.lng], 13);
+      if (data.type === 'setLocation' && typeof data.lat === 'number' && typeof data.lng === 'number') {
+        map.setView([data.lat, data.lng], 13);
       }
     });
 
-    window.parent.postMessage({ type: 'ready' }, '*');
+    send({ type: 'ready' });
   </script>
 </body>
 </html>

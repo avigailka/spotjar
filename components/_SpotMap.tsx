@@ -30,6 +30,9 @@ function WebMap({ places, pinMode, onLongPress, onMarkerPress }: Props) {
 
   useEffect(() => {
     const handleMessage = (e: MessageEvent) => {
+      // Only accept messages from SpotJar's own map
+      if (e.source !== iframeRef.current?.contentWindow || e.origin !== window.location.origin) return;
+      if (!e.data || typeof e.data !== 'object') return;
       if (e.data.type === 'ready') {
         setIframeReady(true);
       } else if (e.data.type === 'longpress' && pinMode) {
@@ -44,7 +47,7 @@ function WebMap({ places, pinMode, onLongPress, onMarkerPress }: Props) {
 
   useEffect(() => {
     if (!iframeReady || !iframeRef.current?.contentWindow) return;
-    iframeRef.current.contentWindow.postMessage({ type: 'updateMarkers', places }, '*');
+    iframeRef.current.contentWindow.postMessage({ type: 'updateMarkers', places }, window.location.origin);
   }, [places, iframeReady]);
 
   useEffect(() => {
@@ -56,7 +59,7 @@ function WebMap({ places, pinMode, onLongPress, onMarkerPress }: Props) {
             type: 'setLocation',
             lat: pos.coords.latitude,
             lng: pos.coords.longitude
-          }, '*');
+          }, window.location.origin);
         },
         () => {}
       );

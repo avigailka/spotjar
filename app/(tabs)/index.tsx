@@ -730,11 +730,25 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
     geoTimeout.current = setTimeout(async () => {
       setGeoLoading(true);
       try {
-        const q = encodeURIComponent(query + " Vancouver BC");
-        const res = await fetch(`https://nominatim.openstreetmap.org/search?q=${q}&format=json&limit=4`, { headers: { "User-Agent": "MyMapsApp/1.0" } });
-        const raw: GeoResult[] = await res.json();
+        // Search near the places already in this map first, then anywhere else
+        const q = encodeURIComponent(query.trim());
+        const base = `https://nominatim.openstreetmap.org/search?q=${q}&format=json&limit=5`;
+        const headers = { "User-Agent": "SpotJar/1.0" };
+        const pts = mapList.places.filter(p => typeof p.lat === "number" && typeof p.lng === "number");
+        let nearby: GeoResult[] = [];
+        if (pts.length > 0) {
+          const lats = pts.map(p => p.lat as number), lngs = pts.map(p => p.lng as number);
+          const pad = 0.25; // roughly 25 km around the map's places
+          const box = `${Math.min(...lngs) - pad},${Math.max(...lats) + pad},${Math.max(...lngs) + pad},${Math.min(...lats) - pad}`;
+          try { nearby = await (await fetch(`${base}&viewbox=${box}&bounded=1`, { headers })).json(); } catch {}
+        }
+        let elsewhere: GeoResult[] = [];
+        if (nearby.length < 5) {
+          try { elsewhere = await (await fetch(base, { headers })).json(); } catch {}
+        }
+        const raw: GeoResult[] = [...nearby, ...elsewhere];
         const seen = new Set<string>();
-        const data = raw.filter(r => { const k = r.display_name; if (seen.has(k)) return false; seen.add(k); return true; });
+        const data = raw.filter(r => { const k = r.display_name; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 5);
         setGeoResults(data);
         setGeoStatus(data.length === 0 ? "noresults" : "idle");
       } catch { setGeoStatus("noresults"); }
