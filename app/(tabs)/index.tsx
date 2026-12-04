@@ -12,6 +12,14 @@ import { createClient, Session } from "@supabase/supabase-js";
 
 // ─── Supabase ─────────────────────────────────────────────────────────────────
 
+// Password reset links come back as spotjar.pages.dev/#...type=recovery (or with an error if expired).
+// Read this before anything else touches the address.
+const URL_HASH = Platform.OS === "web" && typeof window !== "undefined" ? window.location.hash : "";
+const OPENED_FROM_RESET_LINK = /type=recovery/.test(URL_HASH);
+const RESET_LINK_ERROR = /error_code=|error=access_denied/.test(URL_HASH)
+  ? "That reset link has expired or was already used. Request a new one below."
+  : "";
+
 const supabase = createClient(
   process.env.EXPO_PUBLIC_SUPABASE_URL!,
   process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!
@@ -233,7 +241,19 @@ function AuthScreen({ onAuth, invite }: { onAuth: (session: Session) => void; in
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(RESET_LINK_ERROR);
+  const [notice, setNotice] = useState("");
+  const [forgot, setForgot] = useState(!!RESET_LINK_ERROR);
+
+  async function sendResetLink() {
+    if (!email.trim()) { setError("Please enter your email"); return; }
+    setLoading(true); setError(""); setNotice("");
+    const redirectTo = Platform.OS === "web" ? window.location.origin : "https://spotjar.pages.dev";
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo });
+    setLoading(false);
+    if (error) { setError(error.message); return; }
+    setNotice("If there's an account for that email, a reset link is on its way. Check your inbox (and spam folder).");
+  }
 
   async function handleSubmit() {
     if (mode === "signup" && !name.trim()) { setError("Please enter your name"); return; }
@@ -281,6 +301,35 @@ function AuthScreen({ onAuth, invite }: { onAuth: (session: Session) => void; in
         </View>
 
         <View style={{ backgroundColor: "white", borderRadius: 20, padding: 24, shadowColor: "#000", shadowOpacity: 0.2, shadowRadius: 20 }}>
+          {forgot ? (
+            <View>
+              <Text style={{ fontSize: 18, fontWeight: "700", color: "#0f172a", marginBottom: 6 }}>Reset your password</Text>
+              <Text style={{ fontSize: 13, color: "#64748b", marginBottom: 16, lineHeight: 19 }}>Enter your email and we'll send you a link to choose a new password.</Text>
+              <View style={styles.formGroup}>
+                <Text style={styles.formLabel}>Email</Text>
+                <TextInput style={styles.formInput} value={email} onChangeText={setEmail}
+                  placeholder="you@example.com" placeholderTextColor="#94a3b8"
+                  autoCapitalize="none" keyboardType="email-address" autoCorrect={false} />
+              </View>
+              {error ? (
+                <View style={{ backgroundColor: "#fef2f2", borderRadius: 8, padding: 10, marginBottom: 14, borderWidth: 1, borderColor: "#fecaca" }}>
+                  <Text style={{ color: "#b91c1c", fontSize: 13 }}>{error}</Text>
+                </View>
+              ) : null}
+              {notice ? (
+                <View style={{ backgroundColor: "#f0fdf4", borderRadius: 8, padding: 10, marginBottom: 14, borderWidth: 1, borderColor: "#bbf7d0" }}>
+                  <Text style={{ color: "#15803d", fontSize: 13 }}>{notice}</Text>
+                </View>
+              ) : null}
+              <TouchableOpacity style={[styles.btnPrimary, { alignItems: "center", paddingVertical: 14 }]} onPress={sendResetLink} disabled={loading}>
+                {loading ? <ActivityIndicator color="white" /> : <Text style={{ color: "white", fontWeight: "700", fontSize: 16 }}>Send reset link</Text>}
+              </TouchableOpacity>
+              <TouchableOpacity style={{ alignItems: "center", marginTop: 14 }} onPress={() => { setForgot(false); setError(""); setNotice(""); setMode("login"); }}>
+                <Text style={{ color: "#2563eb", fontWeight: "700" }}>← Back to log in</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+          <>
           {/* Mode toggle */}
           <View style={{ flexDirection: "row", backgroundColor: "#f1f5f9", borderRadius: 12, padding: 3, marginBottom: 24 }}>
             {(["login", "signup"] as const).map(m => (
@@ -313,6 +362,11 @@ function AuthScreen({ onAuth, invite }: { onAuth: (session: Session) => void; in
             <TextInput style={styles.formInput} value={password} onChangeText={setPassword}
               placeholder="Min. 6 characters" placeholderTextColor="#94a3b8"
               secureTextEntry autoCapitalize="none" />
+            {mode === "login" && (
+              <TouchableOpacity onPress={() => { setForgot(true); setError(""); setNotice(""); }} style={{ alignSelf: "flex-end", marginTop: 8 }}>
+                <Text style={{ color: "#2563eb", fontSize: 13, fontWeight: "600" }}>Forgot password?</Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           {error ? (
@@ -324,8 +378,57 @@ function AuthScreen({ onAuth, invite }: { onAuth: (session: Session) => void; in
           <TouchableOpacity style={[styles.btnPrimary, { alignItems: "center", paddingVertical: 14 }]} onPress={handleSubmit} disabled={loading}>
             {loading ? <ActivityIndicator color="white" /> : <Text style={{ color: "white", fontWeight: "700", fontSize: 16 }}>{invite ? (mode === "login" ? "Log In and Join →" : "Sign Up and Join →") : (mode === "login" ? "Log In →" : "Create Account →")}</Text>}
           </TouchableOpacity>
+          </>
+          )}
         </View>
       </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+// ─── Choose a new password (after opening a reset link) ───────────────────────
+
+function NewPasswordScreen({ onDone }: { onDone: () => void }) {
+  const [pw, setPw] = useState("");
+  const [pw2, setPw2] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  async function save() {
+    if (pw.length < 6) { setError("Password must be at least 6 characters"); return; }
+    if (pw !== pw2) { setError("The two passwords don't match"); return; }
+    setLoading(true); setError("");
+    const { error } = await supabase.auth.updateUser({ password: pw });
+    setLoading(false);
+    if (error) { setError(error.message); return; }
+    if (Platform.OS === "web") { try { window.history.replaceState(window.history.state, "", window.location.pathname); } catch {} }
+    Platform.OS === "web" ? window.alert("Your new password is saved.") : Alert.alert("Password saved", "Your new password is saved.");
+    onDone();
+  }
+  return (
+    <SafeAreaView style={[styles.container, { justifyContent: "center" }]}>
+      <View style={{ padding: 24 }}>
+        <View style={{ backgroundColor: "white", borderRadius: 20, padding: 24 }}>
+          <Text style={{ fontSize: 18, fontWeight: "700", color: "#0f172a", marginBottom: 6 }}>Choose a new password</Text>
+          <Text style={{ fontSize: 13, color: "#64748b", marginBottom: 16 }}>You'll use it to log in to SpotJar from now on.</Text>
+          <View style={styles.formGroup}>
+            <Text style={styles.formLabel}>New password</Text>
+            <TextInput style={styles.formInput} value={pw} onChangeText={setPw} placeholder="Min. 6 characters" placeholderTextColor="#94a3b8" secureTextEntry autoCapitalize="none" />
+          </View>
+          <View style={styles.formGroup}>
+            <Text style={styles.formLabel}>Repeat new password</Text>
+            <TextInput style={styles.formInput} value={pw2} onChangeText={setPw2} placeholder="Type it again" placeholderTextColor="#94a3b8" secureTextEntry autoCapitalize="none"
+              onSubmitEditing={save} />
+          </View>
+          {error ? (
+            <View style={{ backgroundColor: "#fef2f2", borderRadius: 8, padding: 10, marginBottom: 14, borderWidth: 1, borderColor: "#fecaca" }}>
+              <Text style={{ color: "#b91c1c", fontSize: 13 }}>{error}</Text>
+            </View>
+          ) : null}
+          <TouchableOpacity style={[styles.btnPrimary, { alignItems: "center", paddingVertical: 14 }]} onPress={save} disabled={loading}>
+            {loading ? <ActivityIndicator color="white" /> : <Text style={{ color: "white", fontWeight: "700", fontSize: 16 }}>Save new password</Text>}
+          </TouchableOpacity>
+        </View>
+      </View>
     </SafeAreaView>
   );
 }
@@ -340,6 +443,7 @@ export default function App() {
   const [screen, setScreen] = useState<"home" | "map">("home");
   const [activeMap, setActiveMap] = useState<MapList | null>(null);
   const [pendingInvite, setPendingInvite] = useState<Invite | null>(null);
+  const [recovering, setRecovering] = useState(OPENED_FROM_RESET_LINK);
   const [namePrompt, setNamePrompt] = useState<{ resolve: (name: string | null) => void } | null>(null);
   const [nameDraft, setNameDraft] = useState("");
   const joiningRef = useRef(false);
@@ -401,7 +505,8 @@ export default function App() {
       setAuthLoading(false);
       if (!session) setLoading(false);
     });
-    supabase.auth.onAuthStateChange((_event, session) => {
+    supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "PASSWORD_RECOVERY") setRecovering(true);
       setSession(session);
     });
   }, []);
@@ -481,6 +586,16 @@ export default function App() {
       <View style={{ flex: 1, alignItems: "center", backgroundColor: "#0f172a" }}>
         <View style={{ flex: 1, width: "100%", maxWidth: Platform.OS === "web" ? 480 : undefined }}>
           <AuthScreen onAuth={setSession} invite={pendingInvite} />
+        </View>
+      </View>
+    );
+  }
+
+  if (recovering) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", backgroundColor: "#0f172a" }}>
+        <View style={{ flex: 1, width: "100%", maxWidth: Platform.OS === "web" ? 480 : undefined }}>
+          <NewPasswordScreen onDone={() => setRecovering(false)} />
         </View>
       </View>
     );
