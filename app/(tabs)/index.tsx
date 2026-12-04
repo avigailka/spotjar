@@ -552,37 +552,41 @@ export default function App() {
 
 // ─── Leave a map ──────────────────────────────────────────────────────────────
 
-function LeaveDialog({ map, myName: name, onCancel, onLeave }: {
+function LeaveDialog({ map, myName: name, onCancel, onLeave, removing }: {
   map: MapList | null; myName: string; onCancel: () => void; onLeave: (removeRecommendations: boolean) => void;
+  removing?: string; // set when the owner removes this member, instead of the person leaving
 }) {
-  const mine = map && name ? map.places.filter(p => normalizeText(p.recommender) === normalizeText(name)) : [];
+  const who = removing ?? name;
+  const mine = map && who ? map.places.filter(p => normalizeText(p.recommender) === normalizeText(who)) : [];
   const listed = mine.slice(0, 3).map(p => p.name).join(", ") + (mine.length > 3 ? ` and ${mine.length - 3} more` : "");
   return (
     <Modal visible={!!map} transparent animationType="fade" onRequestClose={onCancel}>
       <View style={{ flex: 1, backgroundColor: "rgba(15,23,42,0.6)", justifyContent: "center", padding: 24 }}>
         <View style={{ backgroundColor: "white", borderRadius: 16, padding: 20, width: "100%", maxWidth: 420, alignSelf: "center" }}>
-          <Text style={{ fontSize: 18, fontWeight: "700", color: "#0f172a" }}>Leave "{map?.name}"?</Text>
+          <Text style={{ fontSize: 18, fontWeight: "700", color: "#0f172a" }}>{removing ? `Remove ${removing} from this map?` : `Leave "${map?.name}"?`}</Text>
           <Text style={{ fontSize: 13, color: "#64748b", marginTop: 6, lineHeight: 19 }}>
-            You'll stop seeing this map and your name tag will be removed. You can rejoin anytime with the code.
+            {removing
+              ? `${removing} will lose access to this map and their name tag will be removed. If they still have the code, they could rejoin.`
+              : "You'll stop seeing this map and your name tag will be removed. You can rejoin anytime with the code."}
           </Text>
           {mine.length > 0 && (
             <Text style={{ fontSize: 13, color: "#0f172a", marginTop: 10, lineHeight: 19 }}>
-              You recommended {mine.length} place{mine.length !== 1 ? "s" : ""} here: {listed}.
+              {removing ? `${removing} recommended` : "You recommended"} {mine.length} place{mine.length !== 1 ? "s" : ""} here: {listed}.
             </Text>
           )}
           <View style={{ gap: 8, marginTop: 16 }}>
             {mine.length > 0 ? (
               <>
                 <TouchableOpacity style={[styles.btnPrimary, { alignItems: "center" }]} onPress={() => onLeave(false)}>
-                  <Text style={{ color: "white", fontWeight: "700" }}>Leave and keep my recommendations</Text>
+                  <Text style={{ color: "white", fontWeight: "700" }}>{removing ? "Remove and keep their recommendations" : "Leave and keep my recommendations"}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={{ alignItems: "center", backgroundColor: "#fef2f2", borderWidth: 1.5, borderColor: "#fecaca", borderRadius: 10, paddingVertical: 12 }} onPress={() => onLeave(true)}>
-                  <Text style={{ color: "#ef4444", fontWeight: "700" }}>Leave and remove them ({mine.length})</Text>
+                  <Text style={{ color: "#ef4444", fontWeight: "700" }}>{removing ? `Remove ${removing} and their recommendations (${mine.length})` : `Leave and remove them (${mine.length})`}</Text>
                 </TouchableOpacity>
               </>
             ) : (
               <TouchableOpacity style={{ alignItems: "center", backgroundColor: "#fef2f2", borderWidth: 1.5, borderColor: "#fecaca", borderRadius: 10, paddingVertical: 12 }} onPress={() => onLeave(false)}>
-                <Text style={{ color: "#ef4444", fontWeight: "700" }}>Leave map</Text>
+                <Text style={{ color: "#ef4444", fontWeight: "700" }}>{removing ? `Remove ${removing}` : "Leave map"}</Text>
               </TouchableOpacity>
             )}
             <TouchableOpacity style={{ alignItems: "center", paddingVertical: 10 }} onPress={onCancel}>
@@ -873,6 +877,11 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
   userId: string;
 }) {
   const [leaveOpen, setLeaveOpen] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState<string | null>(null);
+  const [eName, setEName] = useState(mapList.name);
+  const [eEmoji, setEEmoji] = useState(mapList.emoji);
+  const [eCategory, setECategory] = useState(mapList.category);
+  const [eSaving, setESaving] = useState(false);
   const [tab, setTab] = useState<"map" | "list">("map");
   const [filters, setFilters] = useState({ search: "", recommender: "", price: "", minRating: 0 });
   const [addOpen, setAddOpen] = useState(false);
@@ -1005,6 +1014,34 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
     }
   }
 
+  // The owner removes a member: the database removes their access and name tag (and optionally their recommendations)
+  async function removeMember(name: string, removeRecommendations: boolean): Promise<boolean> {
+    const { error } = await supabase.rpc("remove_member", { p_map_id: mapList.id, p_name: name, p_remove_recommendations: removeRecommendations });
+    if (error) {
+      Platform.OS === "web" ? window.alert("Couldn't remove " + name + ": " + error.message) : Alert.alert("Couldn't remove " + name, error.message);
+      return false;
+    }
+    onUpdate({
+      ...mapList,
+      members: mapList.members.filter(m => normalizeText(m) !== normalizeText(name)),
+      places: removeRecommendations ? mapList.places.filter(p => normalizeText(p.recommender) !== normalizeText(name)) : mapList.places,
+    });
+    return true;
+  }
+
+  // The owner renames the map or changes its icon / category
+  async function saveDetails() {
+    const name = eName.trim();
+    if (!name) { Platform.OS === "web" ? window.alert("The map needs a name") : Alert.alert("The map needs a name"); return; }
+    const updates = { name: name.slice(0, 100), emoji: (eEmoji || mapList.emoji).slice(0, 16), category: (eCategory.trim() || mapList.category).slice(0, 100) };
+    setESaving(true);
+    const { error } = await supabase.from("maps").update(updates).eq("id", mapList.id);
+    setESaving(false);
+    if (error) { Platform.OS === "web" ? window.alert("Couldn't save: " + error.message) : Alert.alert("Couldn't save", error.message); return; }
+    onUpdate({ ...mapList, ...updates });
+    setSettingsOpen(false);
+  }
+
   async function updateMembers(members: string[]) {
     await supabase.from("maps").update({ members }).eq("id", mapList.id);
     onUpdate({ ...mapList, members });
@@ -1029,7 +1066,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
           </Text>
         </View>
         <View style={{ flexDirection: "row", gap: 8 }}>
-          <TouchableOpacity style={styles.btnGhost} onPress={() => setSettingsOpen(true)}>
+          <TouchableOpacity style={styles.btnGhost} onPress={() => { setEName(mapList.name); setEEmoji(mapList.emoji); setECategory(mapList.category); setSettingsOpen(true); }}>
             <Text style={{ color: "white", fontSize: 13 }}>⚙️</Text>
           </TouchableOpacity>
           <TouchableOpacity style={[styles.btnPrimary, placesCount >= 200 && { opacity: 0.5 }]} onPress={() => openAdd()}>
@@ -1177,6 +1214,8 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
       {/* ADD/EDIT MODAL */}
       <LeaveDialog map={leaveOpen ? mapList : null} myName={ownName} onCancel={() => setLeaveOpen(false)}
         onLeave={async remove => { const ok = await onLeave(remove); if (ok) setLeaveOpen(false); }} />
+      <LeaveDialog map={removeTarget ? mapList : null} myName={ownName} removing={removeTarget || undefined} onCancel={() => setRemoveTarget(null)}
+        onLeave={async remove => { if (removeTarget && await removeMember(removeTarget, remove)) setRemoveTarget(null); }} />
 
       {/* Directions: pick an app (last choice first) */}
       <Modal visible={!!directionsFor} transparent animationType="fade" onRequestClose={() => setDirectionsFor(null)}>
@@ -1323,7 +1362,33 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
               <Text style={{ fontSize: 22, color: "#94a3b8" }}>✕</Text>
             </TouchableOpacity>
           </View>
-          <View style={[styles.formGroup, { marginTop: 8 }]}>
+          {isOwner && (
+            <View style={[styles.formGroup, { marginTop: 8 }]}>
+              <Text style={styles.formLabel}>Name & icon</Text>
+              <TextInput style={styles.formInput} value={eName} onChangeText={setEName} placeholder="Map name" placeholderTextColor="#94a3b8" maxLength={100} />
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
+                {Array.from(new Set([mapList.emoji, ...EMOJI_OPTIONS])).map(e => (
+                  <TouchableOpacity key={e} onPress={() => setEEmoji(e)}
+                    style={{ width: 40, height: 40, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: eEmoji === e ? "#eff6ff" : "#f8fafc", borderWidth: 1.5, borderColor: eEmoji === e ? "#2563eb" : "#e2e8f0" }}>
+                    <Text style={{ fontSize: 20 }}>{e}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
+                {Array.from(new Set([...CATEGORY_PRESETS.filter(c => c !== "Custom…"), mapList.category])).map(c => (
+                  <TouchableOpacity key={c} style={[styles.chip, eCategory === c && styles.chipActive]} onPress={() => setECategory(c)}>
+                    <Text style={[styles.chipText, eCategory === c && styles.chipTextActive]}>{c}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              {(eName.trim() !== mapList.name || eEmoji !== mapList.emoji || eCategory !== mapList.category) && (
+                <TouchableOpacity style={[styles.btnPrimary, { alignItems: "center", marginTop: 12, opacity: eSaving ? 0.6 : 1 }]} onPress={saveDetails} disabled={eSaving}>
+                  <Text style={{ color: "white", fontWeight: "700" }}>{eSaving ? "Saving…" : "Save changes"}</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+          <View style={[styles.formGroup, { marginTop: isOwner ? 0 : 8 }]}>
             <Text style={styles.formLabel}>Share Code</Text>
             <TouchableOpacity onPress={() => shareInvite(mapList)} activeOpacity={0.7} style={{ backgroundColor: "#f0f9ff", borderRadius: 12, padding: 16, alignItems: "center", borderWidth: 1.5, borderColor: "#bae6fd" }}>
               <Text style={{ fontSize: 32, fontWeight: "700", letterSpacing: 6, color: "#0369a1" }}>{mapList.code}</Text>
@@ -1340,8 +1405,8 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
               {mapList.members.map(m => (
                 <View key={m} style={{ flexDirection: "row", alignItems: "center", backgroundColor: "#eff6ff", paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, gap: 6 }}>
                   <Text style={{ color: "#1d4ed8", fontWeight: "700" }}>{m}</Text>
-                  {isOwner && (
-                    <TouchableOpacity onPress={() => updateMembers(mapList.members.filter(x => x !== m))} accessibilityLabel={`Remove the ${m} name tag`}>
+                  {isOwner && normalizeText(m) !== normalizeText(ownName) && (
+                    <TouchableOpacity onPress={() => { setSettingsOpen(false); setRemoveTarget(m); }} accessibilityLabel={`Remove ${m} from this map`}>
                       <Text style={{ color: "#93c5fd", fontWeight: "700" }}>✕</Text>
                     </TouchableOpacity>
                   )}
@@ -1351,7 +1416,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
             </View>
             <Text style={{ color: "#94a3b8", fontSize: 12, lineHeight: 17 }}>
               Friends join with the code or an invite link and appear here under their own names.
-              {isOwner ? " ✕ removes a name tag (it doesn't remove their access to the map)." : ""}
+              {isOwner ? " Tap ✕ to remove someone from the map." : ""}
             </Text>
           </View>
           {isOwner && (
