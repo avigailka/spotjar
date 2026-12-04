@@ -449,6 +449,19 @@ export default function App() {
     setMaps(ms => ms.map(m => m.id === updated.id ? updated : m));
     setActiveMap(updated);
   }
+  // Leave a map for real: the database removes access and the name tag (and optionally the person's recommendations)
+  async function leaveMap(id: string, removeRecommendations: boolean): Promise<boolean> {
+    const { error } = await supabase.rpc("leave_map", { p_map_id: id, p_remove_recommendations: removeRecommendations });
+    if (error) {
+      const msg = "Couldn't leave the map: " + error.message;
+      Platform.OS === "web" ? window.alert(msg) : Alert.alert("Couldn't leave the map", error.message);
+      return false;
+    }
+    setMaps(ms => ms.filter(m => m.id !== id));
+    setScreen("home");
+    return true;
+  }
+
   async function deleteMap(id: string) {
     await supabase.from("maps").delete().eq("id", id);
     setMaps(ms => ms.filter(m => m.id !== id));
@@ -482,6 +495,8 @@ export default function App() {
         onUpdate={updateMapLocally}
         onBack={() => { setScreen("home"); loadMaps(); }}
         onDelete={() => deleteMap(activeMap.id)}
+        onLeave={remove => leaveMap(activeMap.id, remove)}
+        myName={myName(session)}
         userId={session.user.id}
       />
       </View>
@@ -504,6 +519,7 @@ export default function App() {
         setMaps(ms => [...ms, m]);
       }}
       onRemove={id => setMaps(ms => ms.filter(m => m.id !== id))}
+      onLeave={leaveMap}
       onMapJoined={joinByCode}
       myName={myName(session)}
     />
@@ -534,9 +550,54 @@ export default function App() {
   );
 }
 
+// ─── Leave a map ──────────────────────────────────────────────────────────────
+
+function LeaveDialog({ map, myName: name, onCancel, onLeave }: {
+  map: MapList | null; myName: string; onCancel: () => void; onLeave: (removeRecommendations: boolean) => void;
+}) {
+  const mine = map && name ? map.places.filter(p => normalizeText(p.recommender) === normalizeText(name)) : [];
+  const listed = mine.slice(0, 3).map(p => p.name).join(", ") + (mine.length > 3 ? ` and ${mine.length - 3} more` : "");
+  return (
+    <Modal visible={!!map} transparent animationType="fade" onRequestClose={onCancel}>
+      <View style={{ flex: 1, backgroundColor: "rgba(15,23,42,0.6)", justifyContent: "center", padding: 24 }}>
+        <View style={{ backgroundColor: "white", borderRadius: 16, padding: 20, width: "100%", maxWidth: 420, alignSelf: "center" }}>
+          <Text style={{ fontSize: 18, fontWeight: "700", color: "#0f172a" }}>Leave "{map?.name}"?</Text>
+          <Text style={{ fontSize: 13, color: "#64748b", marginTop: 6, lineHeight: 19 }}>
+            You'll stop seeing this map and your name tag will be removed. You can rejoin anytime with the code.
+          </Text>
+          {mine.length > 0 && (
+            <Text style={{ fontSize: 13, color: "#0f172a", marginTop: 10, lineHeight: 19 }}>
+              You recommended {mine.length} place{mine.length !== 1 ? "s" : ""} here: {listed}.
+            </Text>
+          )}
+          <View style={{ gap: 8, marginTop: 16 }}>
+            {mine.length > 0 ? (
+              <>
+                <TouchableOpacity style={[styles.btnPrimary, { alignItems: "center" }]} onPress={() => onLeave(false)}>
+                  <Text style={{ color: "white", fontWeight: "700" }}>Leave and keep my recommendations</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={{ alignItems: "center", backgroundColor: "#fef2f2", borderWidth: 1.5, borderColor: "#fecaca", borderRadius: 10, paddingVertical: 12 }} onPress={() => onLeave(true)}>
+                  <Text style={{ color: "#ef4444", fontWeight: "700" }}>Leave and remove them ({mine.length})</Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              <TouchableOpacity style={{ alignItems: "center", backgroundColor: "#fef2f2", borderWidth: 1.5, borderColor: "#fecaca", borderRadius: 10, paddingVertical: 12 }} onPress={() => onLeave(false)}>
+                <Text style={{ color: "#ef4444", fontWeight: "700" }}>Leave map</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity style={{ alignItems: "center", paddingVertical: 10 }} onPress={onCancel}>
+              <Text style={{ color: "#64748b", fontWeight: "700" }}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 // ─── Home Screen ──────────────────────────────────────────────────────────────
 
-function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onMapCreated, onMapJoined, onRemove, myName: ownName }: {
+function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onMapCreated, onMapJoined, onRemove, onLeave, myName: ownName }: {
   maps: MapList[];
   userId: string;
   userEmail: string;
@@ -546,6 +607,7 @@ function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onMapCreated, 
   onMapJoined: (code: string) => Promise<boolean | "cancelled">;
   myName?: string;
   onRemove: (id: string) => void;
+  onLeave: (id: string, removeRecommendations: boolean) => Promise<boolean>;
 }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
@@ -561,6 +623,7 @@ function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onMapCreated, 
   const [cCustomCat, setCCustomCat] = useState("");
   const [cMemberName, setCMemberName] = useState("");
   const [cMembers, setCMembers] = useState<string[]>([]);
+  const [leaveTarget, setLeaveTarget] = useState<MapList | null>(null);
 
   const myMapsCount = maps.filter(m => m.owner_id === userId).length;
 
@@ -672,13 +735,11 @@ function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onMapCreated, 
               {editMode && (
                 <TouchableOpacity
                   onPress={() => {
-                    if (Platform.OS === "web") {
-                      if (window.confirm("Remove from your list? The map stays in the database. You can rejoin anytime with the code.")) onRemove(m.id);
+                    if (m.owner_id === userId) {
+                      const msg = "You own this map, so you can't leave it. To remove it, open the map and use Delete this map in ⚙️ Map Settings.";
+                      Platform.OS === "web" ? window.alert(msg) : Alert.alert("This is your map", msg);
                     } else {
-                      Alert.alert("Remove from your list?", "The map stays in the database. You can rejoin anytime with the code.", [
-                        { text: "Cancel", style: "cancel" },
-                        { text: "Remove", style: "destructive", onPress: () => onRemove(m.id) },
-                      ]);
+                      setLeaveTarget(m);
                     }
                   }}
                   style={{ backgroundColor: "#fef2f2", borderRadius: 8, padding: 6, marginLeft: 4 }}
@@ -697,6 +758,9 @@ function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onMapCreated, 
       </ScrollView>
 
       {/* CREATE MODAL */}
+      <LeaveDialog map={leaveTarget} myName={ownName || ""} onCancel={() => setLeaveTarget(null)}
+        onLeave={async remove => { if (leaveTarget && await onLeave(leaveTarget.id, remove)) setLeaveTarget(null); }} />
+
       <Modal visible={createOpen} animationType="slide" presentationStyle="pageSheet">
         <SafeAreaView style={{ flex: 1, backgroundColor: "white" }}>
           <View style={styles.modalContainer}>
@@ -799,13 +863,16 @@ function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onMapCreated, 
 
 // ─── Map Detail Screen ────────────────────────────────────────────────────────
 
-function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
+function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName: ownName, userId }: {
   mapList: MapList;
   onUpdate: (m: MapList) => void;
   onBack: () => void;
   onDelete: () => void;
+  onLeave: (removeRecommendations: boolean) => Promise<boolean>;
+  myName: string;
   userId: string;
 }) {
+  const [leaveOpen, setLeaveOpen] = useState(false);
   const [tab, setTab] = useState<"map" | "list">("map");
   const [filters, setFilters] = useState({ search: "", recommender: "", price: "", minRating: 0 });
   const [addOpen, setAddOpen] = useState(false);
@@ -1108,6 +1175,9 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
       )}
 
       {/* ADD/EDIT MODAL */}
+      <LeaveDialog map={leaveOpen ? mapList : null} myName={ownName} onCancel={() => setLeaveOpen(false)}
+        onLeave={async remove => { const ok = await onLeave(remove); if (ok) setLeaveOpen(false); }} />
+
       {/* Directions: pick an app (last choice first) */}
       <Modal visible={!!directionsFor} transparent animationType="fade" onRequestClose={() => setDirectionsFor(null)}>
         <TouchableOpacity activeOpacity={1} onPress={() => setDirectionsFor(null)} style={{ flex: 1, backgroundColor: "rgba(15,23,42,0.5)", justifyContent: "flex-end" }}>
@@ -1296,6 +1366,12 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
               }
             }}>
               <Text style={{ color: "#ef4444", fontWeight: "700", fontSize: 15 }}>🗑️ Delete this map</Text>
+            </TouchableOpacity>
+          )}
+          {!isOwner && (
+            <TouchableOpacity style={{ backgroundColor: "#fef2f2", borderRadius: 12, padding: 14, alignItems: "center", borderWidth: 1.5, borderColor: "#fecaca", marginTop: 20 }}
+              onPress={() => { setSettingsOpen(false); setLeaveOpen(true); }}>
+              <Text style={{ color: "#ef4444", fontWeight: "700", fontSize: 15 }}>🚪 Leave this map</Text>
             </TouchableOpacity>
           )}
           </View>
