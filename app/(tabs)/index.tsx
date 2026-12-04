@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from "react";
 import {
   View, Text, ScrollView, TextInput, TouchableOpacity,
   Modal, StyleSheet, Alert, FlatList,
-  KeyboardAvoidingView, Platform, ActivityIndicator, Image, Share,
+  KeyboardAvoidingView, Platform, ActivityIndicator, Image, Share, Linking,
 } from "react-native";
 import { SafeAreaView, SafeAreaProvider } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -70,6 +70,52 @@ const EMOJI_OPTIONS = ["🍜","☕","✂️","🌿","🏋️","🎨","🛍️","
 const CATEGORY_PRESETS = ["Restaurants", "Cafés", "Hair Salons", "Parks", "Gyms", "Shops", "Bars", "Custom…"];
 
 // ─── Small components ─────────────────────────────────────────────────────────
+
+// ─── Directions ───────────────────────────────────────────────────────────────
+
+type NavApp = "google" | "waze" | "apple";
+const NAV_LABELS: Record<NavApp, string> = { google: "Google Maps", waze: "Waze", apple: "Apple Maps" };
+const NAV_HINTS: Record<NavApp, string> = { google: "Opening hours, reviews and directions", waze: "Start driving directions", apple: "Directions in Apple Maps" };
+
+function isAppleDevice() {
+  if (Platform.OS === "ios") return true;
+  if (Platform.OS !== "web" || typeof navigator === "undefined") return false;
+  return /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent);
+}
+
+// The apps to offer, with the person's last choice first
+function navAppsInOrder(): NavApp[] {
+  const apps: NavApp[] = isAppleDevice() ? ["google", "waze", "apple"] : ["google", "waze"];
+  let last: string | null = null;
+  try { last = window.localStorage.getItem("spotjar_nav_app"); } catch {}
+  return last && apps.includes(last as NavApp) ? [last as NavApp, ...apps.filter(a => a !== last)] : apps;
+}
+
+function rememberNavApp(app: NavApp) {
+  try { window.localStorage.setItem("spotjar_nav_app", app); } catch {}
+}
+
+function navUrl(app: NavApp, p: { name: string; area?: string; lat?: number; lng?: number }) {
+  const hasPin = typeof p.lat === "number" && typeof p.lng === "number";
+  const text = encodeURIComponent([p.name, p.area].filter(Boolean).join(", "));
+  if (app === "google") return hasPin
+    ? `https://www.google.com/maps/search/${encodeURIComponent(p.name)}/@${p.lat},${p.lng},17z`
+    : `https://www.google.com/maps/search/?api=1&query=${text}`;
+  if (app === "waze") return hasPin
+    ? `https://waze.com/ul?ll=${p.lat},${p.lng}&navigate=yes`
+    : `https://waze.com/ul?q=${text}`;
+  return hasPin
+    ? `https://maps.apple.com/?q=${encodeURIComponent(p.name)}&ll=${p.lat},${p.lng}`
+    : `https://maps.apple.com/?q=${text}`;
+}
+
+// Opens a link outside SpotJar: in a new tab on the web, via Telegram when inside Telegram, or the phone's app
+function openExternal(url: string) {
+  if (Platform.OS !== "web") { Linking.openURL(url).catch(() => {}); return; }
+  const tg = (window as any).Telegram?.WebApp;
+  if (tg?.initData && tg.openLink) { tg.openLink(url); return; }
+  window.open(url, "_blank", "noopener");
+}
 
 function Stars({ rating, onSet }: { rating: number; onSet?: (n: number) => void }) {
   return (
@@ -711,6 +757,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
   const [tab, setTab] = useState<"map" | "list">("map");
   const [filters, setFilters] = useState({ search: "", recommender: "", price: "", minRating: 0 });
   const [addOpen, setAddOpen] = useState(false);
+  const [directionsFor, setDirectionsFor] = useState<Place | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [form, setForm] = useState<Partial<Place>>({});
@@ -914,11 +961,14 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
                 </TouchableOpacity>
               </View>
               <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
-                <TouchableOpacity style={[styles.btnGhost2, { flex: 1, alignItems: "center" }]} onPress={() => openAdd(selectedPlace)}>
+                <TouchableOpacity style={[styles.btnGhost2, { flex: 1, alignItems: "center", paddingHorizontal: 4 }]} onPress={() => openAdd(selectedPlace)}>
                   <Text style={{ color: "#64748b", fontWeight: "700", fontSize: 13 }}>✏️ Edit</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={[styles.btnPrimary, { flex: 1, alignItems: "center" }]} onPress={() => { setTab("list"); }}>
-                  <Text style={{ color: "white", fontWeight: "700", fontSize: 13 }}>📋 See in List</Text>
+                <TouchableOpacity style={[styles.btnPrimary, { flex: 1.3, alignItems: "center", paddingHorizontal: 4 }]} onPress={() => setDirectionsFor(selectedPlace)}>
+                  <Text style={{ color: "white", fontWeight: "700", fontSize: 13 }}>🧭 Directions</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[styles.btnGhost2, { flex: 1, alignItems: "center", paddingHorizontal: 4 }]} onPress={() => { setTab("list"); }}>
+                  <Text style={{ color: "#64748b", fontWeight: "700", fontSize: 13 }}>📋 List</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -963,6 +1013,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
                 <View style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 4 }}>
                   <Text style={styles.cardName} numberOfLines={1}>{p.name}</Text>
                   <View style={{ flexDirection: "row", gap: 4 }}>
+                    <TouchableOpacity onPress={() => setDirectionsFor(p)} accessibilityLabel={`Directions to ${p.name}`}><Text style={{ fontSize: 16 }}>🧭</Text></TouchableOpacity>
                     <TouchableOpacity onPress={() => openAdd(p)}><Text style={{ fontSize: 16 }}>✏️</Text></TouchableOpacity>
                     <TouchableOpacity onPress={() => deletePlace(p.id)}><Text style={{ fontSize: 16 }}>🗑️</Text></TouchableOpacity>
                   </View>
@@ -986,6 +1037,26 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, userId }: {
       )}
 
       {/* ADD/EDIT MODAL */}
+      {/* Directions: pick an app (last choice first) */}
+      <Modal visible={!!directionsFor} transparent animationType="fade" onRequestClose={() => setDirectionsFor(null)}>
+        <TouchableOpacity activeOpacity={1} onPress={() => setDirectionsFor(null)} style={{ flex: 1, backgroundColor: "rgba(15,23,42,0.5)", justifyContent: "flex-end" }}>
+          <TouchableOpacity activeOpacity={1} style={{ backgroundColor: "white", borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 32 }}>
+            <Text style={{ fontSize: 17, fontWeight: "700", color: "#0f172a" }}>🧭 Directions to {directionsFor?.name}</Text>
+            <Text style={{ fontSize: 13, color: "#64748b", marginTop: 4, marginBottom: 14 }}>Open in…</Text>
+            {directionsFor && navAppsInOrder().map(app => (
+              <TouchableOpacity key={app} onPress={() => { rememberNavApp(app); openExternal(navUrl(app, directionsFor)); setDirectionsFor(null); }}
+                style={{ borderWidth: 1, borderColor: "#e2e8f0", borderRadius: 12, paddingVertical: 12, paddingHorizontal: 14, marginBottom: 8 }}>
+                <Text style={{ fontSize: 15, fontWeight: "700", color: "#0f172a" }}>{NAV_LABELS[app]}</Text>
+                <Text style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>{NAV_HINTS[app]}</Text>
+              </TouchableOpacity>
+            ))}
+            <TouchableOpacity onPress={() => setDirectionsFor(null)} style={{ alignItems: "center", paddingVertical: 10, marginTop: 4 }}>
+              <Text style={{ color: "#64748b", fontWeight: "700", fontSize: 15 }}>Cancel</Text>
+            </TouchableOpacity>
+          </TouchableOpacity>
+        </TouchableOpacity>
+      </Modal>
+
       <Modal visible={addOpen} animationType="slide" presentationStyle="pageSheet">
         <SafeAreaView style={{ flex: 1, backgroundColor: "white" }}>
           <View style={styles.modalContainer}>
