@@ -32,22 +32,38 @@ const statusBarFallback = `
   var ios = /iPhone|iPod/.test(navigator.userAgent);
   var standalone = window.navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
   if (!ios || !standalone) return;
-  function check() {
-    var d = document.createElement('div');
-    d.style.cssText = 'position:fixed;top:0;left:0;height:0;visibility:hidden;padding-top:env(safe-area-inset-top)';
-    document.body.appendChild(d);
-    var reported = parseFloat(getComputedStyle(d).paddingTop) || 0;
-    d.remove();
-    var portrait = window.innerHeight > window.innerWidth;
-    document.documentElement.classList.toggle('sj-statusbar-fallback', reported === 0 && portrait);
+  document.documentElement.classList.add('sj-ios-app');
+  var probe = null;
+  function reportedTop() {
+    if (!probe) {
+      probe = document.createElement('div');
+      probe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;padding-top:env(safe-area-inset-top)';
+      document.body.appendChild(probe);
+    }
+    return parseFloat(getComputedStyle(probe).paddingTop) || 0;
   }
-  if (document.body) check(); else document.addEventListener('DOMContentLoaded', check);
-  window.addEventListener('resize', function () { setTimeout(check, 200); });
+  function isPortrait() {
+    return window.matchMedia ? window.matchMedia('(orientation: portrait)').matches : window.innerHeight > window.innerWidth;
+  }
+  function check() {
+    document.documentElement.classList.toggle('sj-statusbar-fallback', isPortrait() && reportedTop() === 0);
+  }
+  // iOS can take a while to settle after rotating or reopening, so check a few times
+  function checkSoon() { [0, 150, 400, 800, 1500].forEach(function (t) { setTimeout(check, t); }); }
+  if (document.body) checkSoon(); else document.addEventListener('DOMContentLoaded', checkSoon);
+  window.addEventListener('resize', checkSoon);
+  window.addEventListener('orientationchange', checkSoon);
+  window.addEventListener('pageshow', checkSoon);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) checkSoon(); });
+  if (window.matchMedia) {
+    var mq = window.matchMedia('(orientation: portrait)');
+    if (mq.addEventListener) mq.addEventListener('change', checkSoon); else if (mq.addListener) mq.addListener(checkSoon);
+  }
 })();
 `;
 
 const statusBarCss = `
-html.sj-statusbar-fallback { background-color: #0f172a; }
+html.sj-ios-app, html.sj-ios-app body { background-color: #0f172a; }
 html.sj-statusbar-fallback #root,
 html.sj-statusbar-fallback [aria-modal="true"] { padding-top: 20px; box-sizing: border-box; }
 `;
