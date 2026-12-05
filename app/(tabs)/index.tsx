@@ -1,11 +1,10 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 import {
   View, Text, ScrollView, TextInput, TouchableOpacity,
   Modal, StyleSheet, Alert, FlatList,
   KeyboardAvoidingView, Platform, ActivityIndicator, Image, Share, Linking,
 } from "react-native";
 import { SafeAreaView, SafeAreaProvider } from "react-native-safe-area-context";
-import { Ionicons } from "@expo/vector-icons";
 import SpotMap from "../../components/_SpotMap";
 import type { LongPressEvent } from "react-native-maps";
 import { createClient, Session } from "@supabase/supabase-js";
@@ -338,7 +337,13 @@ function Badge({ children, color = "#eff6ff", textColor = "#1d4ed8" }: { childre
 // On the website, invite links use the address the site is opened from, so they keep working if the site moves.
 // The Android app has no address of its own, so it uses the main website address.
 const SITE_URL = Platform.OS === "web" && typeof window !== "undefined" ? window.location.origin : "https://spotjar.pages.dev";
-const SHARE_ICON = "share-outline" as const;
+// Small images instead of a whole icon font (much lighter to download)
+const LOGO = require("../../assets/images/logo.png");
+const SHARE_ICON = require("../../assets/images/icon-share.png");
+const PERSON_ICON = require("../../assets/images/icon-person.png");
+function Icon({ source, size, color }: { source: any; size: number; color: string }) {
+  return <Image source={source} style={{ width: size, height: size, tintColor: color }} accessibilityIgnoresInvertColors />;
+}
 type Invite = { code: string; name?: string };
 
 function inviteLink(m: { code: string; name: string }) {
@@ -453,7 +458,7 @@ function AuthScreen({ onAuth, invite }: { onAuth: (session: Session) => void; in
           </View>
         )}
         <View style={{ alignItems: "center", marginBottom: 32 }}>
-          <Image source={require("../../assets/images/icon.png")} style={{ width: 80, height: 80, marginBottom: 12, borderRadius: 20 }} />
+          <Image source={LOGO} style={{ width: 80, height: 80, marginBottom: 12, borderRadius: 20 }} />
           <Text style={{ color: "white", fontSize: 28, fontWeight: "700", marginBottom: 4 }}>SpotJar</Text>
           <Text style={{ color: "#94a3b8", fontSize: 15, textAlign: "center" }}>Your jar of favourite spots, shared with friends</Text>
           {mode === "signup" && (
@@ -992,13 +997,13 @@ function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onDeleteAccoun
       <View style={{ backgroundColor: "#0f172a", paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10 }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Image source={require("../../assets/images/icon.png")} style={{ width: 28, height: 28, borderRadius: 6 }} />
+          <Image source={LOGO} style={{ width: 28, height: 28, borderRadius: 6 }} />
           <Text style={styles.logo}><Text style={{ color: "#60a5fa" }}>SpotJar</Text></Text>
         </View>
           <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
             <TouchableOpacity onPress={() => setAccountOpen(true)} accessibilityLabel="Your account" testID="account-button"
               style={{ flexDirection: "row", alignItems: "center", gap: 4, maxWidth: 110 }}>
-              <Ionicons name="person-circle-outline" size={20} color="#94a3b8" />
+              <Icon source={PERSON_ICON} size={18} color="#94a3b8" />
               <Text style={{ color: "#94a3b8", fontSize: 12 }} numberOfLines={1}>{ownName || userEmail.split("@")[0]}</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.btnPrimary} onPress={() => setCreateOpen(true)}>
@@ -1026,7 +1031,7 @@ function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onDeleteAccoun
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 12 }}>
         {maps.length === 0 && (
           <View style={{ alignItems: "center", paddingTop: 64, paddingHorizontal: 12 }}>
-            <Image source={require("../../assets/images/icon.png")} style={{ width: 72, height: 72, marginBottom: 14, borderRadius: 18 }} />
+            <Image source={LOGO} style={{ width: 72, height: 72, marginBottom: 14, borderRadius: 18 }} />
             <Text style={{ color: "white", fontSize: 20, fontWeight: "700", marginBottom: 8 }}>Your jar is empty… for now! 🫙</Text>
             <Text style={{ color: "#94a3b8", textAlign: "center", lineHeight: 20, marginBottom: 24 }}>Start a map for your favourite restaurants, cafés, salons or parks. Or hop into a friend's map with the code they sent you.</Text>
             <TouchableOpacity onPress={() => setCreateOpen(true)} style={{ backgroundColor: "#2563eb", borderRadius: 12, paddingVertical: 14, alignSelf: "stretch", alignItems: "center", marginBottom: 10 }}>
@@ -1070,7 +1075,7 @@ function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onDeleteAccoun
             </View>
             <TouchableOpacity style={[styles.codeTag, { flexDirection: "row", alignItems: "center", gap: 6 }]} onPress={() => shareInvite(m)} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }} accessibilityLabel={`Share an invite link to ${m.name}`}>
               <Text style={{ color: "#2563eb", fontSize: 11, fontWeight: "700", letterSpacing: 1 }}>CODE: {m.code}</Text>
-              <Ionicons name={SHARE_ICON} size={14} color="#2563eb" />
+              <Icon source={SHARE_ICON} size={14} color="#2563eb" />
             </TouchableOpacity>
           </TouchableOpacity>
         ))}
@@ -1302,7 +1307,8 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
   ]));
   const filtersOn = !!(filters.search.trim() || filters.recommender || filters.price || filters.minRating || filters.visit);
 
-  const filtered = mapList.places.filter(p => {
+  // Worked out only when the places, filters, ticks or order change (not on every keystroke)
+  const filtered = useMemo(() => mapList.places.filter(p => {
     if (filters.search && !placeMatches(p, filters.search)) return false;
     if (filters.recommender && p.recommender !== filters.recommender) return false;
     if (filters.price && p.price !== filters.price) return false;
@@ -1310,7 +1316,9 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
     if (visited && filters.visit === "been" && !visited.has(p.id)) return false;
     if (visited && filters.visit === "notyet" && visited.has(p.id)) return false;
     return true;
-  });
+  }), [mapList.places, filters, visited]);
+  const sortedList = useMemo(() => sortPlaces(filtered, sortBy), [filtered, sortBy]);
+  const mapPins = useMemo(() => visited ? filtered.map(p => ({ ...p, visited: visited.has(p.id) })) : filtered, [filtered, visited]);
 
   function searchLocation(query: string) {
     setGeoQuery(query); setGeoResults([]); setGeoStatus("idle");
@@ -1546,7 +1554,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
             : { flex: 1 }}>
             <SpotMap
               mapRef={mapRef}
-              places={visited ? filtered.map(p => ({ ...p, visited: visited.has(p.id) })) : filtered}
+              places={mapPins}
               pinMode={pinMode}
               onLongPress={handleMapLongPress}
               onMarkerPress={setSelectedPlace}
@@ -1640,7 +1648,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
               </View>
             )}
           </View>
-          <FlatList data={sortPlaces(filtered, sortBy)} keyExtractor={p => p.id} contentContainerStyle={{ padding: 12, gap: 10 }}
+          <FlatList data={sortedList} keyExtractor={p => p.id} contentContainerStyle={{ padding: 12, gap: 10 }}
             ListEmptyComponent={
               mapList.places.length > 0 && filtersOn ? (
                 <View style={{ alignItems: "center", padding: 40 }}>
@@ -1901,7 +1909,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
               <Text style={{ fontSize: 32, fontWeight: "700", letterSpacing: 6, color: "#0369a1" }}>{mapList.code}</Text>
               <Text style={{ color: "#64748b", fontSize: 12, marginTop: 4 }}>Friends can join with this code</Text>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 10 }}>
-                <Ionicons name={SHARE_ICON} size={16} color="#2563eb" />
+                <Icon source={SHARE_ICON} size={16} color="#2563eb" />
                 <Text style={{ color: "#2563eb", fontSize: 13, fontWeight: "700" }}>Tap to share an invite link</Text>
               </View>
             </TouchableOpacity>
