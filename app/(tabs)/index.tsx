@@ -138,8 +138,13 @@ function getPinColor(item?: string) {
   return key ? CUISINE_COLORS[key] : "#2563eb";
 }
 
+// 6 letters/digits, leaving out ones that are easy to mix up (O/0, I/1/L)
 function generateCode(): string {
-  return Math.random().toString(36).substring(2, 8).toUpperCase();
+  const chars = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  const bytes = new Uint8Array(6);
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) crypto.getRandomValues(bytes);
+  else for (let i = 0; i < 6; i++) bytes[i] = Math.floor(Math.random() * 256);
+  return Array.from(bytes, b => chars[b % chars.length]).join("");
 }
 
 const EMOJI_OPTIONS = ["🍜","☕","✂️","🌿","🏋️","🎨","🛍️","🍺","🌸","📚","🎵","🐾"];
@@ -162,6 +167,16 @@ function normalizeText(s?: string) {
 }
 
 // Every word typed must appear somewhere in the place's details
+// For spotting the same place twice: ignore case, accents, punctuation and a leading "The"
+function nameKey(s?: string) {
+  return normalizeText(s).replace(/[^a-z0-9\s]/g, " ").replace(/^the\s+/, "").replace(/\s+/g, " ").trim();
+}
+function metersBetween(aLat: number, aLng: number, bLat: number, bLng: number) {
+  const r = Math.PI / 180, dLat = (bLat - aLat) * r, dLng = (bLng - aLng) * r;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(aLat * r) * Math.cos(bLat * r) * Math.sin(dLng / 2) ** 2;
+  return 12742000 * Math.asin(Math.sqrt(h));
+}
+
 function placeMatches(p: Place, query: string) {
   const words = normalizeText(query).split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
@@ -1148,6 +1163,44 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
     }
   }
 
+  // Is the place being added already on this map?
+  function findDuplicate(): Place | null {
+    if (editing) return null;
+    const key = nameKey(form.name);
+    if (key.length < 3) return null;
+    const hasLoc = typeof form.lat === "number" && typeof form.lng === "number";
+    return mapList.places.find(p => {
+      const k = nameKey(p.name);
+      const pHasLoc = typeof p.lat === "number" && typeof p.lng === "number";
+      const dist = hasLoc && pHasLoc ? metersBetween(form.lat as number, form.lng as number, p.lat as number, p.lng as number) : null;
+      if (k === key) return dist === null || dist < 300; // same name (a chain's other branch doesn't count)
+      return dist !== null && dist < 60 && (k.includes(key) || key.includes(k)); // e.g. "Bao Bei" vs "Bao Bei Brasserie"
+    }) || null;
+  }
+  const duplicate = addOpen ? findDuplicate() : null;
+
+  function openExisting(p: Place) {
+    setAddOpen(false); clearNameSuggestions(); setPinMode(false);
+    setSelectedPlace(p); setTab("map");
+  }
+
+  const [codeSaving, setCodeSaving] = useState(false);
+  async function changeCode() {
+    const msg = "Make a new code? The old code and old invite links will stop working. Everyone already on the map stays.";
+    const go = Platform.OS === "web" ? window.confirm(msg) : await new Promise<boolean>(res =>
+      Alert.alert("New code", msg, [{ text: "Cancel", style: "cancel", onPress: () => res(false) }, { text: "Make new code", onPress: () => res(true) }]));
+    if (!go) return;
+    setCodeSaving(true);
+    let error: any = null;
+    for (let i = 0; i < 3; i++) { // try again in the rare case the code is already taken
+      const code = generateCode();
+      ({ error } = await supabase.from("maps").update({ code }).eq("id", mapList.id));
+      if (!error) { onUpdate({ ...mapList, code }); break; }
+    }
+    setCodeSaving(false);
+    if (error) Platform.OS === "web" ? window.alert("Couldn't change the code. Please try again.") : Alert.alert("Couldn't change the code", "Please try again.");
+  }
+
   const isOwner = mapList.owner_id === userId;
   const placesCount = mapList.places.length;
 
@@ -1569,7 +1622,17 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
                     autoCorrect={false} maxLength={100} testID="place-name" />
                   {nameLoading && <ActivityIndicator size="small" color="#2563eb" style={{ position: "absolute", right: 12, top: 12 }} />}
                 </View>
-                {!!filledNote && <Text style={{ color: "#15803d", fontSize: 12, fontWeight: "600", marginTop: 6 }}>{filledNote}</Text>}
+                {!!filledNote && !duplicate && <Text style={{ color: "#15803d", fontSize: 12, fontWeight: "600", marginTop: 6 }}>{filledNote}</Text>}
+                {duplicate && (
+                  <View testID="duplicate-notice" style={{ marginTop: 8, backgroundColor: "#fffbeb", borderWidth: 1, borderColor: "#fcd34d", borderRadius: 10, padding: 10, flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <Text style={{ flex: 1, color: "#92400e", fontSize: 12 }}>
+                      <Text style={{ fontWeight: "700" }}>{duplicate.name}</Text> is already on this map{duplicate.recommender?.trim() ? ` (via ${duplicate.recommender})` : ""}.
+                    </Text>
+                    <TouchableOpacity onPress={() => openExisting(duplicate)} style={{ backgroundColor: "white", borderWidth: 1, borderColor: "#fcd34d", borderRadius: 8, paddingVertical: 5, paddingHorizontal: 10 }}>
+                      <Text style={{ color: "#92400e", fontWeight: "700", fontSize: 12 }}>Show it</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
                 {nameSuggestions.length > 0 && (
                   <View style={styles.geoDropdown}>
                     {nameSuggestions.map((s, i) => (
@@ -1735,6 +1798,11 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
                 <Text style={{ color: "#2563eb", fontSize: 13, fontWeight: "700" }}>Tap to share an invite link</Text>
               </View>
             </TouchableOpacity>
+            {isOwner && (
+              <TouchableOpacity onPress={changeCode} disabled={codeSaving} style={{ alignSelf: "center", marginTop: 8, padding: 4 }}>
+                <Text style={{ color: "#64748b", fontSize: 12, fontWeight: "600" }}>{codeSaving ? "Making a new code…" : "🔄 Make a new code"}</Text>
+              </TouchableOpacity>
+            )}
           </View>
           <View style={styles.formGroup}>
             <Text style={styles.formLabel}>Members</Text>
