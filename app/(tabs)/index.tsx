@@ -56,6 +56,60 @@ function geoSubtitle(r: GeoResult) {
   return parts.length ? Array.from(new Set(parts)).join(", ") : r.display_name.split(",").slice(1, 3).join(",");
 }
 
+// ─── Name suggestions (Photon, built on OpenStreetMap) ────────────────────────
+
+type PlaceSuggestion = {
+  name: string; lat: number; lng: number;
+  street?: string; area?: string; city?: string; country?: string;
+  kind?: string; // OpenStreetMap type, e.g. "restaurant", "cafe"
+  isPlace: boolean; // a business or spot, not a street or town
+};
+
+const KIND_LABELS: Record<string, string> = {
+  restaurant: "Restaurant", cafe: "Café", bar: "Bar", pub: "Pub", fast_food: "Fast food",
+  bakery: "Bakery", ice_cream: "Ice cream", food_court: "Food court", biergarten: "Beer garden",
+  pastry: "Pastry", confectionery: "Sweets", deli: "Deli", butcher: "Butcher", greengrocer: "Greengrocer",
+  supermarket: "Supermarket", convenience: "Convenience store", wine: "Wine shop", alcohol: "Liquor store",
+  coffee: "Coffee shop", tea: "Tea shop", cheese: "Cheese shop", seafood: "Seafood market",
+  hairdresser: "Hair salon", beauty: "Beauty salon", massage: "Massage", cosmetics: "Cosmetics",
+  books: "Bookstore", clothes: "Clothing", shoes: "Shoes", gift: "Gifts", florist: "Florist",
+  park: "Park", beach: "Beach", garden: "Garden", playground: "Playground", viewpoint: "Viewpoint",
+  museum: "Museum", gallery: "Gallery", attraction: "Attraction", theatre: "Theatre", cinema: "Cinema",
+  fitness_centre: "Gym", sports_centre: "Sports centre", swimming_pool: "Pool", spa: "Spa",
+  hotel: "Hotel", marketplace: "Market", nightclub: "Nightclub", dentist: "Dentist", doctors: "Doctor",
+};
+const PLACE_KEYS = ["amenity", "shop", "tourism", "leisure", "craft", "natural", "historic", "office", "healthcare", "club"];
+
+function suggestionSubtitle(s: PlaceSuggestion) {
+  const parts = [s.street, s.area, s.city, s.country].filter(Boolean) as string[];
+  return Array.from(new Set(parts)).join(", ");
+}
+
+async function fetchPlaceSuggestions(query: string, near: { lat: number; lng: number } | null, signal: AbortSignal): Promise<PlaceSuggestion[]> {
+  let url = `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=8`;
+  if (near) url += `&lat=${near.lat.toFixed(4)}&lon=${near.lng.toFixed(4)}&zoom=12&location_bias_scale=0.1`;
+  const res = await fetch(url, { signal }); // no custom headers, so iPhones don't block it
+  if (!res.ok) return [];
+  const json = await res.json();
+  const all: PlaceSuggestion[] = (json.features || []).filter((f: any) => f?.properties?.name && f?.geometry?.coordinates).map((f: any) => {
+    const p = f.properties;
+    return {
+      name: String(p.name).slice(0, 100),
+      lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0],
+      street: [p.housenumber, p.street].filter(Boolean).join(" ") || undefined,
+      area: p.locality || p.district || undefined,
+      city: p.city || p.county || undefined,
+      country: p.country || undefined,
+      kind: p.osm_value, isPlace: PLACE_KEYS.includes(p.osm_key),
+    };
+  });
+  // Businesses and spots first, then streets and towns; drop duplicates
+  const seen = new Set<string>();
+  return [...all.filter(s => s.isPlace), ...all.filter(s => !s.isPlace)]
+    .filter(s => { const k = `${s.name}|${s.street}|${s.city}`; if (seen.has(k)) return false; seen.add(k); return true; })
+    .slice(0, 5);
+}
+
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const CUISINE_COLORS: Record<string, string> = {
@@ -1016,6 +1070,14 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
   const geoTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mapRef = useRef<any>(null);
 
+  const [nameSuggestions, setNameSuggestions] = useState<PlaceSuggestion[]>([]);
+  const [nameLoading, setNameLoading] = useState(false);
+  const nameTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const nameAbort = useRef<AbortController | null>(null);
+  const [filledNote, setFilledNote] = useState("");
+  const locFromSuggestion = useRef(false);
+  const autoFilled = useRef<{ area?: string; category?: string }>({}); // values a suggestion filled in (not typed) // the location was filled in by a name suggestion
+
   const isOwner = mapList.owner_id === userId;
   const placesCount = mapList.places.length;
 
@@ -1070,7 +1132,57 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
     }, 600);
   }
 
+  function clearNameSuggestions() {
+    if (nameTimeout.current) clearTimeout(nameTimeout.current);
+    nameAbort.current?.abort();
+    setNameSuggestions([]); setNameLoading(false);
+  }
+
+  // Typing a name (when adding) suggests matching places nearby
+  function onNameChange(text: string) {
+    setForm(f => ({ ...f, name: text }));
+    setFilledNote("");
+    if (editing) return;
+    if (nameTimeout.current) clearTimeout(nameTimeout.current);
+    nameAbort.current?.abort();
+    if (text.trim().length < 3) { setNameSuggestions([]); setNameLoading(false); return; }
+    nameTimeout.current = setTimeout(async () => {
+      // Search near the pin if one is set, otherwise near this map's places
+      const pts = mapList.places.filter(p => typeof p.lat === "number" && typeof p.lng === "number");
+      const near = typeof form.lat === "number" && typeof form.lng === "number" ? { lat: form.lat, lng: form.lng }
+        : pts.length ? { lat: pts.reduce((s, p) => s + (p.lat as number), 0) / pts.length, lng: pts.reduce((s, p) => s + (p.lng as number), 0) / pts.length }
+        : null;
+      const ctrl = new AbortController(); nameAbort.current = ctrl;
+      setNameLoading(true);
+      try {
+        const results = await fetchPlaceSuggestions(text.trim(), near, ctrl.signal);
+        if (!ctrl.signal.aborted) setNameSuggestions(results);
+      } catch { if (!ctrl.signal.aborted) setNameSuggestions([]); }
+      finally { if (!ctrl.signal.aborted) setNameLoading(false); }
+    }, 450);
+  }
+
+  // Fill in the form from a suggestion, without overwriting anything already typed
+  function pickNameSuggestion(s: PlaceSuggestion) {
+    const label = s.kind ? KIND_LABELS[s.kind] : undefined;
+    const skipLabel = mapList.category === "Restaurants" && s.kind === "restaurant"; // "Restaurant" isn't a cuisine
+    const hadLocation = typeof form.lat === "number" && typeof form.lng === "number" && !locFromSuggestion.current;
+    // A field counts as typed by the person if it has text that a suggestion didn't put there
+    const typed = (v: string | undefined, auto: string | undefined) => !!v?.trim() && v !== auto;
+    const area = typed(form.area, autoFilled.current.area) ? form.area : (s.area || s.city || "");
+    const category = typed(form.category, autoFilled.current.category) ? form.category : (label && !skipLabel ? label : "");
+    autoFilled.current = {
+      area: typed(form.area, autoFilled.current.area) ? undefined : area,
+      category: typed(form.category, autoFilled.current.category) ? undefined : category,
+    };
+    setForm(f => ({ ...f, name: s.name, area, category, ...(hadLocation ? {} : { lat: s.lat, lng: s.lng }) }));
+    setFilledNote(hadLocation ? "Details filled in. Your pin stays where you put it." : "📍 Location and details filled in. You can change anything.");
+    if (!hadLocation) { locFromSuggestion.current = true; setGeoQuery([s.name, s.street].filter(Boolean).join(", ")); setGeoResults([]); setGeoStatus("success"); }
+    clearNameSuggestions();
+  }
+
   function pickGeoResult(r: GeoResult) {
+    locFromSuggestion.current = false;
     setForm(f => ({ ...f, lat: parseFloat(r.lat), lng: parseFloat(r.lon) }));
     setGeoQuery(geoTitle(r));
     setGeoResults([]); setGeoStatus("success");
@@ -1078,6 +1190,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
 
   function handleMapLongPress(e: LongPressEvent) {
     const { latitude, longitude } = e.nativeEvent.coordinate;
+    locFromSuggestion.current = false;
     setForm(f => ({ ...f, lat: latitude, lng: longitude }));
     setGeoStatus("success"); setGeoQuery(""); setGeoResults([]);
     setPinMode(false); setAddOpen(true);
@@ -1089,6 +1202,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
     setRecOther(!!p?.recommender && !mapList.members.includes(p.recommender));
     setGeoQuery(""); setGeoResults([]);
     setGeoStatus(p?.lat ? "success" : "idle");
+    locFromSuggestion.current = false; autoFilled.current = {}; clearNameSuggestions(); setFilledNote("");
     setPinMode(false); setAddOpen(true);
   }
 
@@ -1364,8 +1478,33 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
               </TouchableOpacity>
             </View>
             <ScrollView style={{ flex: 1, padding: 20 }} keyboardShouldPersistTaps="handled">
+              <View style={[styles.formGroup, { zIndex: 10 }]}>
+                <Text style={styles.formLabel}>Name *</Text>
+                <View>
+                  <TextInput style={styles.formInput} value={form.name || ""} onChangeText={onNameChange}
+                    placeholder={editing ? "e.g. Bao Bei, Great Clips…" : "Start typing, e.g. Bao Bei…"} placeholderTextColor="#94a3b8"
+                    autoCorrect={false} maxLength={100} testID="place-name" />
+                  {nameLoading && <ActivityIndicator size="small" color="#2563eb" style={{ position: "absolute", right: 12, top: 12 }} />}
+                </View>
+                {!!filledNote && <Text style={{ color: "#15803d", fontSize: 12, fontWeight: "600", marginTop: 6 }}>{filledNote}</Text>}
+                {nameSuggestions.length > 0 && (
+                  <View style={styles.geoDropdown}>
+                    {nameSuggestions.map((s, i) => (
+                      <TouchableOpacity key={`${s.name}-${s.lat}-${s.lng}`} style={[styles.geoResult, { borderBottomWidth: 1, borderBottomColor: "#f1f5f9" }]} onPress={() => pickNameSuggestion(s)}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                          <Text style={{ fontSize: 13, color: "#0f172a", fontWeight: "600", flexShrink: 1 }} numberOfLines={1}>{s.name}</Text>
+                          {s.kind && KIND_LABELS[s.kind] && <Text style={{ fontSize: 10, color: "#2563eb", backgroundColor: "#eff6ff", paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6, overflow: "hidden" }}>{KIND_LABELS[s.kind]}</Text>}
+                        </View>
+                        <Text style={{ fontSize: 11, color: "#94a3b8", marginTop: 1 }} numberOfLines={1}>{suggestionSubtitle(s)}</Text>
+                      </TouchableOpacity>
+                    ))}
+                    <TouchableOpacity style={[styles.geoResult, { alignItems: "center" }]} onPress={clearNameSuggestions}>
+                      <Text style={{ fontSize: 12, color: "#64748b" }}>Not listed? Hide suggestions</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
               {[
-                { label: "Name *", key: "name", placeholder: "e.g. Bao Bei, Great Clips…" },
                 { label: mapList.category === "Restaurants" ? "Cuisine" : "Type", key: "category", placeholder: "e.g. Italian, Balayage…" },
                 { label: "Area / Neighbourhood", key: "area", placeholder: "e.g. Gastown, Kits…" },
                 { label: "Vibe / Occasion", key: "vibe", placeholder: "e.g. Date night, Quick lunch" },
