@@ -841,8 +841,11 @@ export default function App() {
       onSignOut={handleSignOut}
       onDeleteAccount={deleteAccount}
       onMapCreated={async m => {
-        await supabase.from("user_maps").insert({ user_id: session.user.id, map_id: m.id });
+        // Second step: link the new map to my account. If that fails, undo the first step so nothing half-made is left
+        const { error } = await supabase.from("user_maps").insert({ user_id: session.user.id, map_id: m.id });
+        if (error) { await supabase.from("maps").delete().eq("id", m.id); return false; }
         setMaps(ms => [...ms, m]);
+        return true;
       }}
       onRemove={id => setMaps(ms => ms.filter(m => m.id !== id))}
       onLeave={leaveMap}
@@ -934,7 +937,7 @@ function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onDeleteAccoun
   userEmail: string;
   onOpen: (m: MapList) => void;
   onSignOut: () => void;
-  onMapCreated: (m: MapList) => void;
+  onMapCreated: (m: MapList) => Promise<boolean>;
   onMapJoined: (code: string) => Promise<boolean | "cancelled">;
   myName?: string;
   onRemove: (id: string) => void;
@@ -977,7 +980,10 @@ function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onDeleteAccoun
     };
     const { error } = await supabase.from("maps").insert(newMap);
     if (error) { Platform.OS === "web" ? window.alert("Error creating map: " + error.message) : Alert.alert("Error creating map", error.message); setSaving(false); return; }
-    onMapCreated({ ...newMap, places: [] });
+    if (!(await onMapCreated({ ...newMap, places: [] }))) {
+      Platform.OS === "web" ? window.alert("Couldn't create the map. Please try again.") : Alert.alert("Couldn't create the map", "Please try again.");
+      setSaving(false); return;
+    }
     setCreateOpen(false);
     setCName(""); setCEmoji("🍜"); setCCategory("Restaurants");
     setCCustomCat(""); setCMembers([]); setCMemberName("");
@@ -1453,19 +1459,16 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
   }
 
   async function deletePlace(id: string) {
-    if (Platform.OS === "web") {
-      if (!window.confirm("Remove this place?")) return;
-      await supabase.from("places").delete().eq("id", id);
-      onUpdate({ ...mapList, places: mapList.places.filter(p => p.id !== id) });
-    } else {
-      Alert.alert("Remove this place?", "", [
-        { text: "Cancel", style: "cancel" },
-        { text: "Remove", style: "destructive", onPress: async () => {
-          await supabase.from("places").delete().eq("id", id);
-          onUpdate({ ...mapList, places: mapList.places.filter(p => p.id !== id) });
-        }},
-      ]);
+    const ask = "Remove this place?";
+    const go = Platform.OS === "web" ? window.confirm(ask) : await new Promise<boolean>(res =>
+      Alert.alert(ask, "", [{ text: "Cancel", style: "cancel", onPress: () => res(false) }, { text: "Remove", style: "destructive", onPress: () => res(true) }]));
+    if (!go) return;
+    const { error } = await supabase.from("places").delete().eq("id", id);
+    if (error) {
+      Platform.OS === "web" ? window.alert("Couldn't remove the place. Please try again.") : Alert.alert("Couldn't remove the place", "Please try again.");
+      return;
     }
+    onUpdate({ ...mapList, places: mapList.places.filter(p => p.id !== id) });
   }
 
   // The owner removes a member: the database removes their access and name tag (and optionally their recommendations)
@@ -1668,8 +1671,8 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
                   <Text style={styles.cardName} numberOfLines={1}>{p.name}</Text>
                   <View style={{ flexDirection: "row", gap: 4 }}>
                     <TouchableOpacity onPress={() => setDirectionsFor(p)} accessibilityLabel={`Directions to ${p.name}`}><Text style={{ fontSize: 16 }}>🧭</Text></TouchableOpacity>
-                    <TouchableOpacity onPress={() => openAdd(p)}><Text style={{ fontSize: 16 }}>✏️</Text></TouchableOpacity>
-                    <TouchableOpacity onPress={() => deletePlace(p.id)}><Text style={{ fontSize: 16 }}>🗑️</Text></TouchableOpacity>
+                    <TouchableOpacity onPress={() => openAdd(p)} accessibilityLabel={`Edit ${p.name}`}><Text style={{ fontSize: 16 }}>✏️</Text></TouchableOpacity>
+                    <TouchableOpacity onPress={() => deletePlace(p.id)} accessibilityLabel={`Remove ${p.name}`}><Text style={{ fontSize: 16 }}>🗑️</Text></TouchableOpacity>
                   </View>
                 </View>
                 <Stars rating={p.rating || 0} />
@@ -1681,7 +1684,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
                 </View>
                 {p.notes && <Text style={styles.cardNotes} numberOfLines={2}>"{p.notes}"</Text>}
                 <View style={{ flexDirection: "row", justifyContent: "space-between", marginTop: 6 }}>
-                  <Text style={styles.cardRecommender}>via <Text style={{ color: "#2563eb" }}>{p.recommender || "?"}</Text></Text>
+                  {p.recommender?.trim() ? <Text style={styles.cardRecommender}>via <Text style={{ color: "#2563eb" }}>{p.recommender}</Text></Text> : <View />}
                   {p.dish && <Text style={styles.cardDish}>✨ {p.dish}</Text>}
                 </View>
                 {visited && <BeenThereToggle on={visited.has(p.id)} onPress={() => toggleVisited(p)} style={{ marginTop: 8, alignSelf: "flex-start" }} />}

@@ -7,4 +7,10 @@ module.exports = defineConfig([
   {
     ignores: ['dist/*'],
   },
+  {
+    rules: {
+      // Apostrophes and quotes in text are fine in React Native (this rule is meant for HTML pages)
+      'react/no-unescaped-entities': 'off',
+    },
+  },
 ]);
