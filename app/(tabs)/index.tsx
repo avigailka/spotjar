@@ -567,7 +567,35 @@ export default function App() {
 
   useEffect(() => {
     if (session) loadMaps();
-  }, [session]);
+  }, [session?.user?.id]);
+
+  // Accounts made before names existed: ask for a name once
+  const askedNameRef = useRef(false);
+  useEffect(() => {
+    if (!session || loading || recovering || pendingInvite || namePrompt || askedNameRef.current || myName(session)) return;
+    askedNameRef.current = true;
+    askForName().then(async typed => {
+      if (!typed) return;
+      const { data } = await supabase.auth.updateUser({ data: { display_name: typed } });
+      if (data?.user) setSession(s => s ? { ...s, user: data.user } : s);
+    });
+  }, [session, loading, recovering, pendingInvite, namePrompt]);
+
+  // Make sure my own name tag is on the maps I own (older maps were made without it)
+  const ownName = myName(session);
+  useEffect(() => {
+    if (!session || loading || !ownName) return;
+    const missing = maps.filter(m => m.owner_id === session.user.id && !(m.members || []).some(n => n.toLowerCase() === ownName.toLowerCase()));
+    if (missing.length === 0) return;
+    missing.forEach(async m => {
+      const members = [ownName, ...(m.members || [])].slice(0, 50);
+      const { error } = await supabase.from("maps").update({ members }).eq("id", m.id);
+      if (!error) {
+        setMaps(ms => ms.map(x => x.id === m.id ? { ...x, members } : x));
+        setActiveMap(a => a && a.id === m.id ? { ...a, members } : a);
+      }
+    });
+  }, [session?.user?.id, loading, ownName, maps]);
 
   async function loadMaps() {
     setLoading(true);
@@ -1059,7 +1087,10 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [form, setForm] = useState<Partial<Place>>({});
-  const [selectedPlace, setSelectedPlace] = useState<Place | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Always read the tapped place from the latest data, so edits show on the card straight away
+  const selectedPlace = selectedId ? mapList.places.find(p => p.id === selectedId) || null : null;
+  const setSelectedPlace = (p: Place | null) => setSelectedId(p ? p.id : null);
   const [pinMode, setPinMode] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -1199,7 +1230,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
   function openAdd(p?: Place) {
     setEditing(p ? p.id : null);
     setForm(p ? { ...p } : { rating: 0 });
-    setRecOther(!!p?.recommender && !mapList.members.includes(p.recommender));
+    setRecOther(!!p?.recommender && !mapList.members.includes(p.recommender) && p.recommender !== ownName);
     setGeoQuery(""); setGeoResults([]);
     setGeoStatus(p?.lat ? "success" : "idle");
     locFromSuggestion.current = false; autoFilled.current = {}; clearNameSuggestions(); setFilledNote("");
@@ -1346,7 +1377,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
                   <Text style={{ fontSize: 13, color: "#64748b", marginBottom: 2 }}>{[selectedPlace.category, selectedPlace.price, selectedPlace.area].filter(Boolean).join(" · ")}</Text>
                   {selectedPlace.dish ? <Text style={{ fontSize: 13, color: "#64748b", marginBottom: 2 }}>✨ {selectedPlace.dish}</Text> : null}
                   {selectedPlace.notes ? <Text style={{ fontSize: 12, fontStyle: "italic", color: "#94a3b8", marginBottom: 6 }}>"{selectedPlace.notes}"</Text> : null}
-                  <Text style={{ fontSize: 12, color: "#2563eb", fontWeight: "700" }}>via {selectedPlace.recommender}</Text>
+                  {selectedPlace.recommender?.trim() ? <Text style={{ fontSize: 12, color: "#2563eb", fontWeight: "700" }}>via {selectedPlace.recommender}</Text> : null}
                 </View>
                 <TouchableOpacity onPress={() => setSelectedPlace(null)}>
                   <Text style={{ fontSize: 20, color: "#94a3b8" }}>✕</Text>
@@ -1528,7 +1559,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
               <View style={styles.formGroup}>
                 <Text style={styles.formLabel}>Recommended By</Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  {mapList.members.map(m => (
+                  {(ownName && !mapList.members.some(n => n.toLowerCase() === ownName.toLowerCase()) ? [ownName, ...mapList.members] : mapList.members).map(m => (
                     <TouchableOpacity key={m} style={[styles.chip, !recOther && form.recommender === m && styles.chipActive]} onPress={() => { setRecOther(false); setForm(f => ({ ...f, recommender: m })); }}>
                       <Text style={[styles.chipText, !recOther && form.recommender === m && styles.chipTextActive]}>{m}</Text>
                     </TouchableOpacity>
