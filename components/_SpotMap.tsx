@@ -10,6 +10,7 @@ type Place = {
   area?: string; vibe?: string; dish?: string; recommender?: string;
   rating?: number; notes?: string; lat?: number; lng?: number;
   map_id?: string;
+  visited?: boolean; // my own "Been there" tick (shown as a faded pin)
 };
 
 type Props = {
@@ -106,6 +107,7 @@ function NativeMap(props: Props) {
           key={p.id}
           coordinate={{ latitude: p.lat!, longitude: p.lng! }}
           pinColor={props.getPinColor(p.category)}
+          opacity={p.visited ? 0.5 : 1}
           onPress={() => props.onMarkerPress(p)}
         />
       ))}

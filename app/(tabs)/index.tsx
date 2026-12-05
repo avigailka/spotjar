@@ -110,6 +110,20 @@ async function fetchPlaceSuggestions(query: string, near: { lat: number; lng: nu
     .slice(0, 5);
 }
 
+// "Been there" tick: private to each person
+function BeenThereToggle({ on, onPress, style }: { on: boolean; onPress: () => void; style?: any }) {
+  return (
+    <TouchableOpacity onPress={onPress} accessibilityRole="checkbox" accessibilityState={{ checked: on }} aria-checked={on} accessibilityLabel="Been there" testID="been-there"
+      style={[{ flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", paddingVertical: 5, paddingHorizontal: 10, borderRadius: 14, borderWidth: 1.5,
+        borderColor: on ? "#16a34a" : "#cbd5e1", backgroundColor: on ? "#f0fdf4" : "white" }, style]}>
+      <View style={{ width: 16, height: 16, borderRadius: 4, borderWidth: 1.5, borderColor: on ? "#16a34a" : "#94a3b8", backgroundColor: on ? "#16a34a" : "white", alignItems: "center", justifyContent: "center" }}>
+        {on && <Text style={{ color: "white", fontSize: 11, fontWeight: "800", lineHeight: 13 }}>✓</Text>}
+      </View>
+      <Text style={{ fontSize: 12, fontWeight: "700", color: on ? "#15803d" : "#64748b" }}>Been there</Text>
+    </TouchableOpacity>
+  );
+}
+
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const CUISINE_COLORS: Record<string, string> = {
@@ -1080,7 +1094,9 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
   const [eCategory, setECategory] = useState(mapList.category);
   const [eSaving, setESaving] = useState(false);
   const [tab, setTab] = useState<"map" | "list">("map");
-  const [filters, setFilters] = useState({ search: "", recommender: "", price: "", minRating: 0 });
+  const [filters, setFilters] = useState({ search: "", recommender: "", price: "", minRating: 0, visit: "" as "" | "been" | "notyet" });
+  // My own "Been there" ticks for this map (private to me). null = feature not available yet
+  const [visited, setVisited] = useState<Set<string> | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [directionsFor, setDirectionsFor] = useState<Place | null>(null);
   const [recOther, setRecOther] = useState(false); // "Someone else…" chosen in Recommended By
@@ -1109,6 +1125,29 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
   const locFromSuggestion = useRef(false);
   const autoFilled = useRef<{ area?: string; category?: string }>({}); // values a suggestion filled in (not typed) // the location was filled in by a name suggestion
 
+  useEffect(() => {
+    let cancelled = false;
+    supabase.from("place_visits").select("place_id").eq("map_id", mapList.id).then(({ data, error }) => {
+      if (cancelled) return;
+      setVisited(error ? null : new Set((data || []).map((r: any) => r.place_id))); // hidden if the table isn't set up
+    });
+    return () => { cancelled = true; };
+  }, [mapList.id]);
+
+  async function toggleVisited(p: Place) {
+    if (!visited) return;
+    const was = visited.has(p.id);
+    const flip = (on: boolean) => setVisited(v => { const n = new Set(v || []); on ? n.add(p.id) : n.delete(p.id); return n; });
+    flip(!was);
+    const { error } = was
+      ? await supabase.from("place_visits").delete().eq("place_id", p.id).eq("user_id", userId)
+      : await supabase.from("place_visits").insert({ place_id: p.id, map_id: mapList.id });
+    if (error) {
+      flip(was);
+      Platform.OS === "web" ? window.alert("Couldn't save that. Please try again.") : Alert.alert("Couldn't save that", "Please try again.");
+    }
+  }
+
   const isOwner = mapList.owner_id === userId;
   const placesCount = mapList.places.length;
 
@@ -1116,13 +1155,15 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
     ...mapList.members,
     ...mapList.places.map(p => (p.recommender || "").trim()).filter(Boolean),
   ]));
-  const filtersOn = !!(filters.search.trim() || filters.recommender || filters.price || filters.minRating);
+  const filtersOn = !!(filters.search.trim() || filters.recommender || filters.price || filters.minRating || filters.visit);
 
   const filtered = mapList.places.filter(p => {
     if (filters.search && !placeMatches(p, filters.search)) return false;
     if (filters.recommender && p.recommender !== filters.recommender) return false;
     if (filters.price && p.price !== filters.price) return false;
     if (filters.minRating && (p.rating || 0) < filters.minRating) return false;
+    if (visited && filters.visit === "been" && !visited.has(p.id)) return false;
+    if (visited && filters.visit === "notyet" && visited.has(p.id)) return false;
     return true;
   });
 
@@ -1360,7 +1401,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
             : { flex: 1 }}>
             <SpotMap
               mapRef={mapRef}
-              places={filtered}
+              places={visited ? filtered.map(p => ({ ...p, visited: visited.has(p.id) })) : filtered}
               pinMode={pinMode}
               onLongPress={handleMapLongPress}
               onMarkerPress={setSelectedPlace}
@@ -1378,6 +1419,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
                   {selectedPlace.dish ? <Text style={{ fontSize: 13, color: "#64748b", marginBottom: 2 }}>✨ {selectedPlace.dish}</Text> : null}
                   {selectedPlace.notes ? <Text style={{ fontSize: 12, fontStyle: "italic", color: "#94a3b8", marginBottom: 6 }}>"{selectedPlace.notes}"</Text> : null}
                   {selectedPlace.recommender?.trim() ? <Text style={{ fontSize: 12, color: "#2563eb", fontWeight: "700" }}>via {selectedPlace.recommender}</Text> : null}
+                  {visited && <BeenThereToggle on={visited.has(selectedPlace.id)} onPress={() => toggleVisited(selectedPlace)} style={{ marginTop: 8 }} />}
                 </View>
                 <TouchableOpacity onPress={() => setSelectedPlace(null)}>
                   <Text style={{ fontSize: 20, color: "#94a3b8" }}>✕</Text>
@@ -1404,6 +1446,15 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
           <View style={styles.filterBar}>
             <TextInput style={styles.searchInput} placeholder="Search…" value={filters.search} onChangeText={t => setFilters(f => ({ ...f, search: t }))} />
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
+              {visited && <>
+                {([["notyet", "Not been yet"], ["been", "✓ Been there"]] as const).map(([v, l]) => (
+                  <TouchableOpacity key={v} style={[styles.chip, filters.visit === v && styles.chipActive]}
+                    onPress={() => setFilters(f => ({ ...f, visit: f.visit === v ? "" : v }))}>
+                    <Text style={[styles.chipText, filters.visit === v && styles.chipTextActive]}>{l}</Text>
+                  </TouchableOpacity>
+                ))}
+                <View style={{ width: 1, backgroundColor: "#e2e8f0", marginHorizontal: 8 }} />
+              </>}
               <TouchableOpacity style={[styles.chip, !filters.recommender && styles.chipActive]} onPress={() => setFilters(f => ({ ...f, recommender: "" }))}>
                 <Text style={[styles.chipText, !filters.recommender && styles.chipTextActive]}>All</Text>
               </TouchableOpacity>
@@ -1435,7 +1486,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
                 <View style={{ alignItems: "center", padding: 40 }}>
                   <Text style={{ fontSize: 36 }}>🔍</Text>
                   <Text style={{ color: "#64748b", marginTop: 8, fontWeight: "600" }}>No places match your search</Text>
-                  <TouchableOpacity onPress={() => setFilters({ search: "", recommender: "", price: "", minRating: 0 })} style={{ marginTop: 12, borderWidth: 1, borderColor: "#cbd5e1", borderRadius: 10, paddingVertical: 8, paddingHorizontal: 16 }}>
+                  <TouchableOpacity onPress={() => setFilters({ search: "", recommender: "", price: "", minRating: 0, visit: "" })} style={{ marginTop: 12, borderWidth: 1, borderColor: "#cbd5e1", borderRadius: 10, paddingVertical: 8, paddingHorizontal: 16 }}>
                     <Text style={{ color: "#2563eb", fontWeight: "700" }}>Clear filters</Text>
                   </TouchableOpacity>
                 </View>
@@ -1465,6 +1516,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
                   <Text style={styles.cardRecommender}>via <Text style={{ color: "#2563eb" }}>{p.recommender || "?"}</Text></Text>
                   {p.dish && <Text style={styles.cardDish}>✨ {p.dish}</Text>}
                 </View>
+                {visited && <BeenThereToggle on={visited.has(p.id)} onPress={() => toggleVisited(p)} style={{ marginTop: 8, alignSelf: "flex-start" }} />}
               </TouchableOpacity>
             )}
           />

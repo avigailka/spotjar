@@ -38,7 +38,7 @@
         markers = [];
         data.places.forEach(function(p) {
           if (typeof p.lat === 'number' && typeof p.lng === 'number') {
-            var mk = L.marker([p.lat, p.lng]).addTo(map);
+            var mk = L.marker([p.lat, p.lng], { opacity: p.visited === true ? 0.45 : 1 }).addTo(map);
             mk.on('click', function() { send({ type: 'markerClick', place: p }); });
             markers.push(mk);
           }
