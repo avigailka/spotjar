@@ -110,6 +110,70 @@ async function fetchPlaceSuggestions(query: string, near: { lat: number; lng: nu
     .slice(0, 5);
 }
 
+// Account: sign out, or delete the account (with a clear explanation first)
+function AccountSheet({ open, name, email, onClose, onSignOut, onDeleteAccount }: {
+  open: boolean; name?: string; email: string; onClose: () => void; onSignOut: () => void;
+  onDeleteAccount: (removeRecommendations: boolean) => Promise<boolean>;
+}) {
+  const [step, setStep] = useState<"main" | "delete">("main");
+  const [removeRecs, setRemoveRecs] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const close = () => { setStep("main"); setRemoveRecs(false); onClose(); };
+  async function confirmDelete() {
+    const msg = "Delete your SpotJar account? This can't be undone.";
+    const go = Platform.OS === "web" ? window.confirm(msg) : await new Promise<boolean>(res =>
+      Alert.alert("Delete account?", "This can't be undone.", [{ text: "Cancel", style: "cancel", onPress: () => res(false) }, { text: "Delete", style: "destructive", onPress: () => res(true) }]));
+    if (!go) return;
+    setBusy(true);
+    const ok = await onDeleteAccount(removeRecs);
+    setBusy(false);
+    if (ok) close();
+  }
+  return (
+    <Modal visible={open} transparent animationType="fade" onRequestClose={close}>
+      <View style={{ flex: 1, backgroundColor: "rgba(15,23,42,0.6)", justifyContent: "center", padding: 24 }}>
+        <View style={{ backgroundColor: "white", borderRadius: 16, padding: 20, width: "100%", maxWidth: 420, alignSelf: "center" }}>
+          {step === "main" ? <>
+            <Text style={{ fontSize: 18, fontWeight: "700", color: "#0f172a" }}>{name || "Your account"}</Text>
+            <Text style={{ fontSize: 13, color: "#64748b", marginTop: 2, marginBottom: 16 }}>{email}</Text>
+            <TouchableOpacity style={[styles.btnPrimary, { alignItems: "center" }]} onPress={onSignOut}>
+              <Text style={{ color: "white", fontWeight: "700" }}>Sign out</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.btnGhost2, { alignItems: "center", marginTop: 10 }]} onPress={close}>
+              <Text style={{ color: "#64748b", fontWeight: "700" }}>Close</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={{ alignSelf: "center", marginTop: 18, padding: 4 }} onPress={() => setStep("delete")}>
+              <Text style={{ color: "#dc2626", fontSize: 12, fontWeight: "600" }}>Delete my account</Text>
+            </TouchableOpacity>
+          </> : <>
+            <Text style={{ fontSize: 18, fontWeight: "700", color: "#0f172a" }}>Delete your account?</Text>
+            <Text style={{ fontSize: 13, color: "#475569", marginTop: 8, lineHeight: 19 }}>
+              Your login and name tags are removed from every map.{"\n"}
+              Maps only you use are deleted.{"\n"}
+              Shared maps you made are handed to the friend who joined first, so they keep working.
+            </Text>
+            <TouchableOpacity onPress={() => setRemoveRecs(r => !r)} accessibilityRole="checkbox" aria-checked={removeRecs} accessibilityState={{ checked: removeRecs }}
+              style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 14 }}>
+              <View style={{ width: 18, height: 18, borderRadius: 4, borderWidth: 1.5, borderColor: removeRecs ? "#dc2626" : "#94a3b8", backgroundColor: removeRecs ? "#dc2626" : "white", alignItems: "center", justifyContent: "center" }}>
+                {removeRecs && <Text style={{ color: "white", fontSize: 12, fontWeight: "800", lineHeight: 14 }}>✓</Text>}
+              </View>
+              <Text style={{ flex: 1, fontSize: 13, color: "#334155" }}>Also remove the places I recommended on shared maps</Text>
+            </TouchableOpacity>
+            <View style={{ flexDirection: "row", gap: 10, marginTop: 18 }}>
+              <TouchableOpacity style={[styles.btnGhost2, { flex: 1, alignItems: "center" }]} onPress={() => setStep("main")} disabled={busy}>
+                <Text style={{ color: "#64748b", fontWeight: "700" }}>Back</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.btnPrimary, { flex: 1, alignItems: "center", backgroundColor: "#dc2626", opacity: busy ? 0.6 : 1 }]} onPress={confirmDelete} disabled={busy}>
+                <Text style={{ color: "white", fontWeight: "700" }}>{busy ? "Deleting…" : "Delete"}</Text>
+              </TouchableOpacity>
+            </View>
+          </>}
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 // "Been there" tick: private to each person
 function BeenThereToggle({ on, onPress, style }: { on: boolean; onPress: () => void; style?: any }) {
   return (
@@ -175,6 +239,23 @@ function metersBetween(aLat: number, aLng: number, bLat: number, bLng: number) {
   const r = Math.PI / 180, dLat = (bLat - aLat) * r, dLng = (bLng - aLng) * r;
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(aLat * r) * Math.cos(bLat * r) * Math.sin(dLng / 2) ** 2;
   return 12742000 * Math.asin(Math.sqrt(h));
+}
+
+// List order, remembered on this device
+type SortBy = "newest" | "az" | "rating";
+const SORT_LABELS: Record<SortBy, string> = { newest: "Newest", az: "A–Z", rating: "Top rated" };
+function loadSort(): SortBy {
+  try { const v = window.localStorage.getItem("spotjar_sort"); if (v === "newest" || v === "az" || v === "rating") return v; } catch {}
+  return "newest";
+}
+function saveSort(v: SortBy) { try { window.localStorage.setItem("spotjar_sort", v); } catch {} }
+const addedAt = (p: Place) => Number(p.id) || 0; // place ids are the time they were added
+function sortPlaces(list: Place[], by: SortBy) {
+  const out = [...list];
+  if (by === "az") out.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }));
+  else if (by === "rating") out.sort((a, b) => (b.rating || 0) - (a.rating || 0) || addedAt(b) - addedAt(a));
+  else out.sort((a, b) => addedAt(b) - addedAt(a));
+  return out;
 }
 
 function placeMatches(p: Place, query: string) {
@@ -653,6 +734,19 @@ export default function App() {
     }
   }
 
+  // Deletes the account in the database, then signs out on this device
+  async function deleteAccount(removeRecommendations: boolean): Promise<boolean> {
+    const { error } = await supabase.rpc("delete_my_account", { p_remove_recommendations: removeRecommendations });
+    if (error) {
+      Platform.OS === "web" ? window.alert("Couldn't delete your account. Please try again.") : Alert.alert("Couldn't delete your account", "Please try again.");
+      return false;
+    }
+    await supabase.auth.signOut({ scope: "local" });
+    setMaps([]); setScreen("home"); setActiveMap(null);
+    Platform.OS === "web" ? window.alert("Your account has been deleted.") : Alert.alert("Your account has been deleted");
+    return true;
+  }
+
   async function handleSignOut() {
     await supabase.auth.signOut();
     setMaps([]);
@@ -740,6 +834,7 @@ export default function App() {
       userEmail={session.user.email || ""}
       onOpen={openMap}
       onSignOut={handleSignOut}
+      onDeleteAccount={deleteAccount}
       onMapCreated={async m => {
         await supabase.from("user_maps").insert({ user_id: session.user.id, map_id: m.id });
         setMaps(ms => [...ms, m]);
@@ -827,7 +922,8 @@ function LeaveDialog({ map, myName: name, onCancel, onLeave, removing }: {
 
 // ─── Home Screen ──────────────────────────────────────────────────────────────
 
-function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onMapCreated, onMapJoined, onRemove, onLeave, myName: ownName }: {
+function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onDeleteAccount, onMapCreated, onMapJoined, onRemove, onLeave, myName: ownName }: {
+  onDeleteAccount: (removeRecommendations: boolean) => Promise<boolean>;
   maps: MapList[];
   userId: string;
   userEmail: string;
@@ -839,6 +935,7 @@ function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onMapCreated, 
   onRemove: (id: string) => void;
   onLeave: (id: string, removeRecommendations: boolean) => Promise<boolean>;
 }) {
+  const [accountOpen, setAccountOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
   const [joinCode, setJoinCode] = useState("");
@@ -899,18 +996,10 @@ function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onMapCreated, 
           <Text style={styles.logo}><Text style={{ color: "#60a5fa" }}>SpotJar</Text></Text>
         </View>
           <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-            <Text style={{ color: "#94a3b8", fontSize: 11 }} numberOfLines={1}>{userEmail.split("@")[0]}</Text>
-            <TouchableOpacity onPress={() => {
-              if (Platform.OS === "web") {
-                if (window.confirm("Sign out?")) onSignOut();
-              } else {
-                Alert.alert("Sign out?", "", [
-                  { text: "Cancel", style: "cancel" },
-                  { text: "Sign Out", style: "destructive", onPress: onSignOut },
-                ]);
-              }
-            }}>
-              <Text style={{ color: "#64748b", fontSize: 13, fontWeight: "700" }}>⎋</Text>
+            <TouchableOpacity onPress={() => setAccountOpen(true)} accessibilityLabel="Your account" testID="account-button"
+              style={{ flexDirection: "row", alignItems: "center", gap: 4, maxWidth: 110 }}>
+              <Ionicons name="person-circle-outline" size={20} color="#94a3b8" />
+              <Text style={{ color: "#94a3b8", fontSize: 12 }} numberOfLines={1}>{ownName || userEmail.split("@")[0]}</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.btnPrimary} onPress={() => setCreateOpen(true)}>
               <Text style={{ color: "white", fontWeight: "700", fontSize: 13 }}>+ New Map</Text>
@@ -1087,6 +1176,8 @@ function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onMapCreated, 
           </View>
         </SafeAreaView>
       </Modal>
+      <AccountSheet open={accountOpen} name={ownName} email={userEmail} onClose={() => setAccountOpen(false)}
+        onSignOut={() => { setAccountOpen(false); onSignOut(); }} onDeleteAccount={onDeleteAccount} />
     </SafeAreaView>
   );
 }
@@ -1112,6 +1203,7 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
   const [filters, setFilters] = useState({ search: "", recommender: "", price: "", minRating: 0, visit: "" as "" | "been" | "notyet" });
   // My own "Been there" ticks for this map (private to me). null = feature not available yet
   const [visited, setVisited] = useState<Set<string> | null>(null);
+  const [sortBy, setSortBy] = useState<SortBy>(loadSort);
   const [addOpen, setAddOpen] = useState(false);
   const [directionsFor, setDirectionsFor] = useState<Place | null>(null);
   const [recOther, setRecOther] = useState(false); // "Someone else…" chosen in Recommended By
@@ -1532,8 +1624,23 @@ function MapDetailScreen({ mapList, onUpdate, onBack, onDelete, onLeave, myName:
                 </TouchableOpacity>
               ))}
             </ScrollView>
+            {mapList.places.length > 1 && (
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 10 }}>
+                <Text style={{ color: "#94a3b8", fontSize: 12 }}>
+                  {filtered.length === mapList.places.length ? `${filtered.length} places` : `${filtered.length} of ${mapList.places.length} places`}
+                </Text>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }} accessibilityRole="radiogroup" accessibilityLabel="Sort by">
+                  {(Object.keys(SORT_LABELS) as SortBy[]).map(k => (
+                    <TouchableOpacity key={k} onPress={() => { setSortBy(k); saveSort(k); }} accessibilityRole="radio" accessibilityState={{ selected: sortBy === k }} aria-checked={sortBy === k}
+                      style={{ paddingVertical: 3, paddingHorizontal: 8, borderRadius: 8, backgroundColor: sortBy === k ? "#eff6ff" : "transparent" }}>
+                      <Text style={{ fontSize: 12, fontWeight: "700", color: sortBy === k ? "#1d4ed8" : "#94a3b8" }}>{SORT_LABELS[k]}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+            )}
           </View>
-          <FlatList data={filtered} keyExtractor={p => p.id} contentContainerStyle={{ padding: 12, gap: 10 }}
+          <FlatList data={sortPlaces(filtered, sortBy)} keyExtractor={p => p.id} contentContainerStyle={{ padding: 12, gap: 10 }}
             ListEmptyComponent={
               mapList.places.length > 0 && filtersOn ? (
                 <View style={{ alignItems: "center", padding: 40 }}>
