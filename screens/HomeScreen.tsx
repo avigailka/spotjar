@@ -13,9 +13,11 @@ import { LeaveDialog } from "../components/LeaveDialog";
 
 // ─── Home Screen ──────────────────────────────────────────────────────────────
 
-export function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onDeleteAccount, onMapCreated, onMapJoined, onLeave, myName: ownName }: {
+export function HomeScreen({ maps, loadFailed, onRetry, userId, userEmail, onOpen, onSignOut, onDeleteAccount, onMapCreated, onMapJoined, onLeave, myName: ownName }: {
   onDeleteAccount: (removeRecommendations: boolean) => Promise<boolean>;
   maps: MapList[];
+  loadFailed: boolean;
+  onRetry: () => void;
   userId: string;
   userEmail: string;
   onOpen: (m: MapList) => void;
@@ -114,7 +116,17 @@ export function HomeScreen({ maps, userId, userEmail, onOpen, onSignOut, onDelet
       </View>
 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 12 }}>
-        {maps.length === 0 && (
+        {loadFailed && maps.length === 0 && (
+          <View style={{ alignItems: "center", paddingTop: 64, paddingHorizontal: 12 }} testID="load-failed">
+            <Text style={{ fontSize: 40, marginBottom: 12 }}>📡</Text>
+            <Text style={{ color: "white", fontSize: 20, fontWeight: "700", marginBottom: 8 }}>Couldn't load your maps</Text>
+            <Text style={{ color: "#94a3b8", textAlign: "center", lineHeight: 20, marginBottom: 24 }}>Your maps are safe. Check your internet connection and try again.</Text>
+            <TouchableOpacity onPress={onRetry} style={{ backgroundColor: "#2563eb", borderRadius: 12, paddingVertical: 14, alignSelf: "stretch", alignItems: "center" }}>
+              <Text style={{ color: "white", fontWeight: "700", fontSize: 16 }}>Try again</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+        {!loadFailed && maps.length === 0 && (
           <View style={{ alignItems: "center", paddingTop: 64, paddingHorizontal: 12 }}>
             <Image source={LOGO} style={{ width: 72, height: 72, marginBottom: 14, borderRadius: 18 }} />
             <Text style={{ color: "white", fontSize: 20, fontWeight: "700", marginBottom: 8 }}>Your jar is empty… for now! 🫙</Text>

@@ -19,6 +19,7 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(true);
   const [maps, setMaps] = useState<MapList[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [screen, setScreen] = useState<"home" | "map">("home");
   const [activeMap, setActiveMap] = useState<MapList | null>(null);
   const [pendingInvite, setPendingInvite] = useState<Invite | null>(null);
@@ -121,31 +122,42 @@ export default function App() {
     });
   }, [session?.user?.id, loading, ownName, maps]);
 
+  // Loads my maps and their places. Tries twice; if both fail, the home screen offers "Try again"
+  // (never the "Your jar is empty" welcome, which would look as if the maps were gone)
   async function loadMaps() {
     setLoading(true);
-    try {
-      const userId = session?.user.id;
-      if (!userId) return;
-      const { data: userMaps, error: umError } = await supabase
-        .from("user_maps").select("map_id").eq("user_id", userId);
-      if (umError) throw umError;
-      const mapIds = (userMaps || []).map((r: any) => r.map_id);
-      if (mapIds.length === 0) { setMaps([]); return; }
-      const { data: mapsData, error: mapsError } = await supabase
-        .from("maps").select("*").in("id", mapIds);
-      if (mapsError) throw mapsError;
-      const { data: placesData, error: placesError } = await supabase
-        .from("places").select("*").in("map_id", mapIds);
-      if (placesError) throw placesError;
-      const combined: MapList[] = (mapsData || []).map((m: any) => ({
-        ...m, places: (placesData || []).filter((p: any) => p.map_id === m.id),
-      }));
-      setMaps(combined);
-    } catch {
-      notify("Error loading data", "Please check your internet connection and try again.");
-    } finally {
-      setLoading(false);
+    setLoadFailed(false);
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        await fetchMaps();
+        setLoading(false);
+        return;
+      } catch {
+        if (attempt === 1) await new Promise(r => setTimeout(r, 1500));
+      }
     }
+    setLoadFailed(true);
+    setLoading(false);
+  }
+
+  async function fetchMaps() {
+    const userId = session?.user.id;
+    if (!userId) return;
+    const { data: userMaps, error: umError } = await supabase
+      .from("user_maps").select("map_id").eq("user_id", userId);
+    if (umError) throw umError;
+    const mapIds = (userMaps || []).map((r: any) => r.map_id);
+    if (mapIds.length === 0) { setMaps([]); return; }
+    const { data: mapsData, error: mapsError } = await supabase
+      .from("maps").select("*").in("id", mapIds);
+    if (mapsError) throw mapsError;
+    const { data: placesData, error: placesError } = await supabase
+      .from("places").select("*").in("map_id", mapIds);
+    if (placesError) throw placesError;
+    const combined: MapList[] = (mapsData || []).map((m: any) => ({
+      ...m, places: (placesData || []).filter((p: any) => p.map_id === m.id),
+    }));
+    setMaps(combined);
   }
 
   // Deletes the account in the database, then signs out on this device
@@ -243,6 +255,8 @@ export default function App() {
     <View style={{ flex: 1, width: "100%", maxWidth: Platform.OS === "web" ? 480 : undefined }}>
     <HomeScreen
       maps={maps}
+      loadFailed={loadFailed}
+      onRetry={loadMaps}
       userId={session.user.id}
       userEmail={session.user.email || ""}
       onOpen={openMap}
