@@ -20,6 +20,7 @@ export default function App() {
   const [maps, setMaps] = useState<MapList[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [loadedFor, setLoadedFor] = useState<string | null>(null); // whose maps have finished loading
   const [screen, setScreen] = useState<"home" | "map">("home");
   const [activeMap, setActiveMap] = useState<MapList | null>(null);
   const [pendingInvite, setPendingInvite] = useState<Invite | null>(null);
@@ -130,6 +131,7 @@ export default function App() {
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
         await fetchMaps();
+        setLoadedFor(session?.user.id ?? null);
         setLoading(false);
         return;
       } catch {
@@ -137,6 +139,7 @@ export default function App() {
       }
     }
     setLoadFailed(true);
+    setLoadedFor(session?.user.id ?? null);
     setLoading(false);
   }
 
@@ -255,6 +258,7 @@ export default function App() {
     <View style={{ flex: 1, width: "100%", maxWidth: Platform.OS === "web" ? 480 : undefined }}>
     <HomeScreen
       maps={maps}
+      loading={loading || loadedFor !== session.user.id}
       loadFailed={loadFailed}
       onRetry={loadMaps}
       userId={session.user.id}

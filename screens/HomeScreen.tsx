@@ -13,9 +13,10 @@ import { LeaveDialog } from "../components/LeaveDialog";
 
 // ─── Home Screen ──────────────────────────────────────────────────────────────
 
-export function HomeScreen({ maps, loadFailed, onRetry, userId, userEmail, onOpen, onSignOut, onDeleteAccount, onMapCreated, onMapJoined, onLeave, myName: ownName }: {
+export function HomeScreen({ maps, loading, loadFailed, onRetry, userId, userEmail, onOpen, onSignOut, onDeleteAccount, onMapCreated, onMapJoined, onLeave, myName: ownName }: {
   onDeleteAccount: (removeRecommendations: boolean) => Promise<boolean>;
   maps: MapList[];
+  loading: boolean;
   loadFailed: boolean;
   onRetry: () => void;
   userId: string;
@@ -116,7 +117,12 @@ export function HomeScreen({ maps, loadFailed, onRetry, userId, userEmail, onOpe
       </View>
 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 12 }}>
-        {loadFailed && maps.length === 0 && (
+        {loading && maps.length === 0 && (
+          <View style={{ alignItems: "center", paddingTop: 96 }} testID="maps-loading">
+            <ActivityIndicator size="large" color="#2563eb" />
+          </View>
+        )}
+        {!loading && loadFailed && maps.length === 0 && (
           <View style={{ alignItems: "center", paddingTop: 64, paddingHorizontal: 12 }} testID="load-failed">
             <Text style={{ fontSize: 40, marginBottom: 12 }}>📡</Text>
             <Text style={{ color: "white", fontSize: 20, fontWeight: "700", marginBottom: 8 }}>Couldn't load your maps</Text>
@@ -126,7 +132,7 @@ export function HomeScreen({ maps, loadFailed, onRetry, userId, userEmail, onOpe
             </TouchableOpacity>
           </View>
         )}
-        {!loadFailed && maps.length === 0 && (
+        {!loading && !loadFailed && maps.length === 0 && (
           <View style={{ alignItems: "center", paddingTop: 64, paddingHorizontal: 12 }}>
             <Image source={LOGO} style={{ width: 72, height: 72, marginBottom: 14, borderRadius: 18 }} />
             <Text style={{ color: "white", fontSize: 20, fontWeight: "700", marginBottom: 8 }}>Your jar is empty… for now! 🫙</Text>
